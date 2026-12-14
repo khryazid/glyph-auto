@@ -15,8 +15,10 @@ import {
   ShieldCheck,
   X,
 } from "lucide-react";
+import { HorizontalScrollStrip } from "@/components/HorizontalScrollStrip";
 import { ListPaginationBar } from "@/components/ListPaginationBar";
 import { NativeDialog } from "@/components/NativeDialog";
+import { pluralize } from "@/lib/dms/format";
 import {
   convertLocalToUsd,
   formatLocal,
@@ -427,17 +429,17 @@ export function FinanceView({
         )}
       </div>
 
-      {/* 4 Tarjetas de Resumen */}
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <div className="rounded-2xl border border-slate-200/80 bg-white p-4">
-          <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+      {/* 4 Tarjetas de Resumen en 2x2 en móvil */}
+      <div className="grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-4">
+        <div className="min-w-0 rounded-2xl border border-slate-200/80 bg-white p-3 sm:p-4">
+          <div className="flex items-start justify-between gap-1.5 text-[11px] sm:text-xs font-medium leading-snug text-slate-500">
             <span>Pagos confirmados</span>
-            <BadgeCheck className="h-4 w-4 text-emerald-600" />
+            <BadgeCheck className="h-4 w-4 shrink-0 text-emerald-600" />
           </div>
-          <p className="mt-2 font-mono text-2xl font-bold text-slate-900 tabular-nums">
+          <p className="mt-1.5 font-display text-lg sm:text-2xl font-bold leading-tight text-slate-900 tabular-nums break-words">
             {formatUsd(metrics.verifiedTotalUsd)}
           </p>
-          <p className="mt-1 text-xs text-slate-500 tabular-nums">
+          <p className="mt-1 text-[10px] sm:text-xs leading-snug text-slate-500 tabular-nums">
             {formatLocal(
               usdToLocal(
                 metrics.verifiedTotalUsd,
@@ -448,51 +450,59 @@ export function FinanceView({
           </p>
         </div>
 
-        <div className="rounded-2xl border border-slate-200/80 bg-white p-4">
-          <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+        <div className="min-w-0 rounded-2xl border border-slate-200/80 bg-white p-3 sm:p-4">
+          <div className="flex items-start justify-between gap-1.5 text-[11px] sm:text-xs font-medium leading-snug text-slate-500">
             <span>Por confirmar en caja</span>
-            <Banknote className="h-4 w-4 text-amber-600" />
+            <Banknote className="h-4 w-4 shrink-0 text-amber-600" />
           </div>
-          <p className="mt-2 font-mono text-2xl font-bold text-slate-900 tabular-nums">
+          <p className="mt-1.5 font-display text-lg sm:text-2xl font-bold leading-tight text-slate-900 tabular-nums break-words">
             {formatUsd(metrics.pendingTotalUsd)}
           </p>
-          <p className="mt-1 text-xs text-amber-700">
-            {metrics.pendingCount} pago(s) pendiente(s)
+          <p className="mt-1 text-[10px] sm:text-xs leading-snug text-amber-700 tabular-nums">
+            {pluralize(
+              metrics.pendingCount,
+              "pago pendiente",
+              "pagos pendientes"
+            )}
           </p>
         </div>
 
-        <div className="rounded-2xl border border-slate-200/80 bg-white p-4">
-          <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+        <div className="min-w-0 rounded-2xl border border-slate-200/80 bg-white p-3 sm:p-4">
+          <div className="flex items-start justify-between gap-1.5 text-[11px] sm:text-xs font-medium leading-snug text-slate-500">
             <span>Cuotas atrasadas</span>
             <AlertTriangle
-              className={`h-4 w-4 ${
+              className={`h-4 w-4 shrink-0 ${
                 metrics.overdueCount > 0 ? "text-rose-600" : "text-slate-400"
               }`}
             />
           </div>
-          <p className="mt-2 font-mono text-2xl font-bold text-slate-900 tabular-nums">
+          <p className="mt-1.5 font-display text-lg sm:text-2xl font-bold leading-tight text-slate-900 tabular-nums break-words">
             {formatUsd(metrics.overdueUsd)}
           </p>
           <p
-            className={`mt-1 text-xs ${
+            className={`mt-1 text-[10px] sm:text-xs leading-snug tabular-nums ${
               metrics.overdueCount > 0
                 ? "font-semibold text-rose-600"
                 : "text-slate-500"
             }`}
           >
-            {metrics.overdueCount} cuota(s) vencida(s)
+            {pluralize(
+              metrics.overdueCount,
+              "cuota vencida",
+              "cuotas vencidas"
+            )}
           </p>
         </div>
 
-        <div className="rounded-2xl border border-slate-200/80 bg-white p-4">
-          <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+        <div className="min-w-0 rounded-2xl border border-slate-200/80 bg-white p-3 sm:p-4">
+          <div className="flex items-start justify-between gap-1.5 text-[11px] sm:text-xs font-medium leading-snug text-slate-500">
             <span>Comisiones aprobadas</span>
-            <Percent className="h-4 w-4 text-blue-800" />
+            <Percent className="h-4 w-4 shrink-0 text-blue-800" />
           </div>
-          <p className="mt-2 font-mono text-2xl font-bold text-slate-900 tabular-nums">
+          <p className="mt-1.5 font-display text-lg sm:text-2xl font-bold leading-tight text-slate-900 tabular-nums break-words">
             {formatUsd(metrics.approvedCommUsd)}
           </p>
-          <p className="mt-1 text-xs text-slate-500 tabular-nums">
+          <p className="mt-1 text-[10px] sm:text-xs leading-snug text-slate-500 tabular-nums">
             En proceso: {formatUsd(metrics.pendingCommUsd)}
           </p>
         </div>
@@ -512,7 +522,13 @@ export function FinanceView({
             </p>
           </div>
 
-          <div className="grid gap-2.5 md:grid-cols-2">
+          <div
+            className={
+              pendingPayments.length === 1
+                ? "grid grid-cols-1 gap-2.5"
+                : "grid gap-2.5 md:grid-cols-2"
+            }
+          >
             {pendingPayments.map((pay) => {
               const op = opById.get(pay.operationId);
               const veh = op ? vehicleById.get(op.vehicleId) : undefined;
@@ -537,13 +553,16 @@ export function FinanceView({
                       <span className="font-mono">{pay.reference}</span> (
                       {pay.method})
                     </p>
-                    <p className="font-mono text-xs font-bold text-slate-900 tabular-nums">
+                    <p className="text-xs font-bold text-slate-900 tabular-nums">
                       {formatUsd(pay.amountUsd)}{" "}
                       {pay.currency === "LOCAL" && (
                         <span className="font-normal text-slate-500">
-                          ({pay.amountOriginal}{" "}
-                          {state.policy.localCurrencyLabel} a tasa{" "}
-                          {pay.exchangeRateApplied})
+                          (
+                          {formatLocal(
+                            pay.amountOriginal,
+                            state.policy.localCurrencyLabel
+                          )}{" "}
+                          a tasa {pay.exchangeRateApplied})
                         </span>
                       )}
                     </p>
@@ -580,13 +599,13 @@ export function FinanceView({
         </div>
       )}
 
-      {/* Pestañas (incluye Cuotas pagadas separadas) */}
-      <div
-        ref={sectionTopRef}
-        role="tablist"
-        aria-label="Secciones de pagos y cobranza"
-        className="scroll-mt-20 flex gap-4 overflow-x-auto no-scrollbar border-b border-slate-200"
-      >
+      {/* Pestañas (con fade lateral sutil en móvil para indicar scroll horizontal) */}
+      <div ref={sectionTopRef} className="scroll-mt-20">
+        <HorizontalScrollStrip
+          role="tablist"
+          aria-label="Secciones de pagos y cobranza"
+          className="flex gap-4 overflow-x-auto pr-8 md:pr-0 border-b border-slate-200"
+        >
         {(
           [
             {
@@ -622,7 +641,7 @@ export function FinanceView({
                 setActiveTab(tab.id);
                 if (tab.id === "policy") syncPolicyFromState();
               }}
-              className={`tab-indicator-btn min-h-[44px] shrink-0 whitespace-nowrap pb-2.5 text-xs font-semibold transition ${
+              className={`tab-indicator-btn min-h-[44px] shrink-0 whitespace-nowrap pb-2.5 text-xs font-semibold transition focus:outline-none focus-visible:ring-2 focus-visible:ring-slate-400/60 ${
                 isSel
                   ? "text-slate-900"
                   : "text-slate-500 hover:text-slate-800"
@@ -632,6 +651,7 @@ export function FinanceView({
             </button>
           );
         })}
+        </HorizontalScrollStrip>
       </div>
 
       {/* PESTAÑA 1: CUOTAS POR COBRAR (Vencida -> Por vencer -> Al día) */}
@@ -733,10 +753,10 @@ export function FinanceView({
                           {veh ? `${veh.brand} ${veh.model}` : ins.operationId}
                         </span>
                         <div className="text-right">
-                          <div className="font-mono text-base font-bold text-slate-900 tabular-nums">
+                          <div className="text-base font-bold text-slate-900 tabular-nums">
                             {formatUsd(ins.amountUsd)}
                           </div>
-                          <div className="font-mono text-[10px] text-slate-500 tabular-nums">
+                          <div className="text-[10px] text-slate-500 tabular-nums">
                             {formatLocal(
                               localEq,
                               state.policy.localCurrencyLabel
@@ -819,7 +839,7 @@ export function FinanceView({
                             <div className="font-semibold text-slate-900">
                               {op?.customerName ?? ins.operationId}
                             </div>
-                            <div className="font-mono text-[11px] text-slate-500">
+                            <div className="text-[11px] text-slate-500 tabular-nums">
                               {op?.customerPhone}
                             </div>
                           </td>
@@ -828,19 +848,19 @@ export function FinanceView({
                               ? `${veh.brand} ${veh.model} (${veh.stockCode})`
                               : "—"}
                           </td>
-                          <td className="px-4 py-3.5 font-mono">
+                          <td className="px-4 py-3.5 tabular-nums">
                             Cuota #{ins.number}
                           </td>
-                          <td className="px-4 py-3.5 font-mono tabular-nums">
+                          <td className="px-4 py-3.5 tabular-nums whitespace-nowrap">
                             <span className="inline-flex items-center gap-1">
                               <CalendarClock className="h-3.5 w-3.5 text-slate-400" />
                               {ins.dueDate}
                             </span>
                           </td>
-                          <td className="px-4 py-3.5 text-right font-mono font-semibold text-slate-900 tabular-nums">
+                          <td className="px-4 py-3.5 text-right font-semibold text-slate-900 tabular-nums whitespace-nowrap">
                             {formatUsd(ins.amountUsd)}
                           </td>
-                          <td className="px-4 py-3.5 text-right font-mono text-slate-600 tabular-nums">
+                          <td className="px-4 py-3.5 text-right text-slate-600 tabular-nums whitespace-nowrap">
                             {formatLocal(
                               localEq,
                               state.policy.localCurrencyLabel
@@ -963,7 +983,7 @@ export function FinanceView({
                           Pagada
                         </span>
                       </div>
-                      <div className="font-mono font-bold text-emerald-700 tabular-nums">
+                      <div className="font-bold text-emerald-700 tabular-nums">
                         Saldada: {formatUsd(ins.paidUsd)}
                       </div>
                     </article>
@@ -998,13 +1018,13 @@ export function FinanceView({
                               ? `${veh.brand} ${veh.model} (${veh.stockCode})`
                               : "—"}
                           </td>
-                          <td className="px-4 py-3.5 font-mono">
+                          <td className="px-4 py-3.5 tabular-nums">
                             Cuota #{ins.number}
                           </td>
-                          <td className="px-4 py-3.5 font-mono text-slate-600">
+                          <td className="px-4 py-3.5 text-slate-600 tabular-nums whitespace-nowrap">
                             {ins.dueDate}
                           </td>
-                          <td className="px-4 py-3.5 text-right font-mono font-bold text-emerald-700 tabular-nums">
+                          <td className="px-4 py-3.5 text-right font-bold text-emerald-700 tabular-nums whitespace-nowrap">
                             {formatUsd(ins.paidUsd)}
                           </td>
                           <td className="px-4 py-3.5">
@@ -1101,7 +1121,7 @@ export function FinanceView({
                       setPayDesde(e.target.value);
                       setPayPage(1);
                     }}
-                    className="min-h-[40px] rounded-xl border border-slate-300 bg-white px-2.5 font-mono text-xs"
+                    className="min-h-[40px] rounded-xl border border-slate-300 bg-white px-2.5 text-xs tabular-nums"
                   />
                 </label>
                 <label className="flex items-center gap-2">
@@ -1113,7 +1133,7 @@ export function FinanceView({
                       setPayHasta(e.target.value);
                       setPayPage(1);
                     }}
-                    className="min-h-[40px] rounded-xl border border-slate-300 bg-white px-2.5 font-mono text-xs"
+                    className="min-h-[40px] rounded-xl border border-slate-300 bg-white px-2.5 text-xs tabular-nums"
                   />
                 </label>
               </div>
@@ -1165,10 +1185,11 @@ export function FinanceView({
                       </div>
 
                       <div className="flex justify-between items-baseline border-t border-slate-100 pt-2">
-                        <span className="font-mono text-[11px] text-slate-500">
-                          {p.method} · {p.reference}
+                        <span className="text-[11px] text-slate-500">
+                          {p.method} ·{" "}
+                          <span className="font-mono">{p.reference}</span>
                         </span>
-                        <span className="font-mono text-base font-bold text-slate-900 tabular-nums">
+                        <span className="text-base font-bold text-slate-900 tabular-nums">
                           {formatUsd(p.amountUsd)}
                         </span>
                       </div>
@@ -1220,21 +1241,22 @@ export function FinanceView({
                       const op = opById.get(p.operationId);
                       return (
                         <tr key={p.id} className="hover:bg-slate-50/70">
-                          <td className="px-4 py-3.5 font-mono text-[11px] text-slate-600">
+                          <td className="px-4 py-3.5 text-[11px] text-slate-600 tabular-nums whitespace-nowrap">
                             {p.createdAt.slice(0, 10)}
                           </td>
                           <td className="px-4 py-3.5">
                             <div className="font-semibold text-slate-900">
                               {op?.customerName ?? p.operationId}
                             </div>
-                            <div className="font-mono text-[11px] text-slate-500">
-                              {p.method} · {p.reference}
+                            <div className="text-[11px] text-slate-500">
+                              {p.method} ·{" "}
+                              <span className="font-mono">{p.reference}</span>
                             </div>
                           </td>
                           <td className="px-4 py-3.5 text-slate-700">
                             {p.concept}
                           </td>
-                          <td className="px-4 py-3.5 text-right font-mono tabular-nums">
+                          <td className="px-4 py-3.5 text-right tabular-nums whitespace-nowrap">
                             {p.currency === "LOCAL"
                               ? formatLocal(
                                   p.amountOriginal,
@@ -1242,12 +1264,12 @@ export function FinanceView({
                                 )
                               : formatUsd(p.amountOriginal)}
                           </td>
-                          <td className="px-4 py-3.5 text-right font-mono text-slate-500 tabular-nums">
+                          <td className="px-4 py-3.5 text-right text-slate-500 tabular-nums whitespace-nowrap">
                             {p.currency === "LOCAL"
                               ? `${p.exchangeRateApplied} ${state.policy.localCurrencyLabel}/$`
                               : "Dólares directos"}
                           </td>
-                          <td className="px-4 py-3.5 text-right font-mono font-bold text-slate-900 tabular-nums">
+                          <td className="px-4 py-3.5 text-right font-bold text-slate-900 tabular-nums whitespace-nowrap">
                             {formatUsd(p.amountUsd)}
                           </td>
                           <td className="px-4 py-3.5">
@@ -1354,7 +1376,7 @@ export function FinanceView({
                     <span className="text-slate-500">
                       Venta: {formatUsd(c.salePriceUsd)}
                     </span>
-                    <span className="font-mono text-sm font-bold text-slate-900 tabular-nums">
+                    <span className="text-sm font-bold text-slate-900 tabular-nums">
                       {formatUsd(c.amountUsd)}
                     </span>
                   </div>
@@ -1391,10 +1413,10 @@ export function FinanceView({
                           ? `${veh.brand} ${veh.model} (${veh.stockCode})`
                           : c.vehicleId}
                       </td>
-                      <td className="px-4 py-3.5 text-right font-mono tabular-nums text-slate-700">
+                      <td className="px-4 py-3.5 text-right tabular-nums text-slate-700 whitespace-nowrap">
                         {formatUsd(c.salePriceUsd)}
                       </td>
-                      <td className="px-4 py-3.5 text-right font-mono font-bold text-slate-900 tabular-nums">
+                      <td className="px-4 py-3.5 text-right font-bold text-slate-900 tabular-nums whitespace-nowrap">
                         {formatUsd(c.amountUsd)}
                       </td>
                       <td className="px-4 py-3.5">
@@ -1404,7 +1426,7 @@ export function FinanceView({
                           {c.status}
                         </span>
                       </td>
-                      <td className="px-4 py-3.5 font-mono text-[11px] text-slate-500">
+                      <td className="px-4 py-3.5 text-[11px] text-slate-500 tabular-nums whitespace-nowrap">
                         {c.updatedAt.slice(0, 10)}
                       </td>
                     </tr>
@@ -1462,7 +1484,7 @@ export function FinanceView({
                       exchangeRateLocalPerUsd: e.target.value,
                     }))
                   }
-                  className="field-control min-h-[44px] w-full rounded-xl border border-slate-300 px-3 font-mono text-sm disabled:bg-slate-100"
+                  className="field-control min-h-[44px] w-full rounded-xl border border-slate-300 px-3 text-sm tabular-nums disabled:bg-slate-100"
                 />
               </label>
 
@@ -1484,7 +1506,7 @@ export function FinanceView({
                       minDownPaymentPct: e.target.value,
                     }))
                   }
-                  className="field-control min-h-[44px] w-full rounded-xl border border-slate-300 px-3 font-mono text-sm disabled:bg-slate-100"
+                  className="field-control min-h-[44px] w-full rounded-xl border border-slate-300 px-3 text-sm tabular-nums disabled:bg-slate-100"
                 />
               </label>
 
@@ -1505,7 +1527,7 @@ export function FinanceView({
                       monthlyInterestRatePct: e.target.value,
                     }))
                   }
-                  className="field-control min-h-[44px] w-full rounded-xl border border-slate-300 px-3 font-mono text-sm disabled:bg-slate-100"
+                  className="field-control min-h-[44px] w-full rounded-xl border border-slate-300 px-3 text-sm tabular-nums disabled:bg-slate-100"
                 />
               </label>
 
@@ -1526,7 +1548,7 @@ export function FinanceView({
                       adminFeeUsd: e.target.value,
                     }))
                   }
-                  className="field-control min-h-[44px] w-full rounded-xl border border-slate-300 px-3 font-mono text-sm disabled:bg-slate-100"
+                  className="field-control min-h-[44px] w-full rounded-xl border border-slate-300 px-3 text-sm tabular-nums disabled:bg-slate-100"
                 />
               </label>
 
@@ -1548,7 +1570,7 @@ export function FinanceView({
                       maxDiscountPct: e.target.value,
                     }))
                   }
-                  className="field-control min-h-[44px] w-full rounded-xl border border-slate-300 px-3 font-mono text-sm disabled:bg-slate-100"
+                  className="field-control min-h-[44px] w-full rounded-xl border border-slate-300 px-3 text-sm tabular-nums disabled:bg-slate-100"
                 />
               </label>
 
@@ -1569,7 +1591,7 @@ export function FinanceView({
                       reservationHours: Number(e.target.value) || 48,
                     }))
                   }
-                  className="field-control min-h-[44px] w-full rounded-xl border border-slate-300 px-3 font-mono text-sm disabled:bg-slate-100"
+                  className="field-control min-h-[44px] w-full rounded-xl border border-slate-300 px-3 text-sm tabular-nums disabled:bg-slate-100"
                 />
               </label>
 
@@ -1613,7 +1635,7 @@ export function FinanceView({
                         commissionRatePct: e.target.value,
                       }))
                     }
-                    className="field-control min-h-[44px] w-full rounded-xl border border-slate-300 px-3 font-mono text-sm disabled:bg-slate-100"
+                    className="field-control min-h-[44px] w-full rounded-xl border border-slate-300 px-3 text-sm tabular-nums disabled:bg-slate-100"
                   />
                 </label>
               ) : (
@@ -1634,7 +1656,7 @@ export function FinanceView({
                         commissionFixedUsd: e.target.value,
                       }))
                     }
-                    className="field-control min-h-[44px] w-full rounded-xl border border-slate-300 px-3 font-mono text-sm disabled:bg-slate-100"
+                    className="field-control min-h-[44px] w-full rounded-xl border border-slate-300 px-3 text-sm tabular-nums disabled:bg-slate-100"
                   />
                 </label>
               )}
@@ -1736,18 +1758,15 @@ export function FinanceView({
                 required
                 value={payAmount}
                 onChange={(e) => setPayAmount(e.target.value)}
-                className="field-control min-h-[44px] w-full rounded-xl border border-slate-300 px-3 font-mono text-xs"
+                className="field-control min-h-[44px] w-full rounded-xl border border-slate-300 px-3 text-xs tabular-nums"
               />
             </label>
           </div>
 
           <div className="rounded-xl border border-blue-200 bg-blue-50 px-3.5 py-2.5 text-xs text-blue-950 tabular-nums">
             Equivalente acreditado:{" "}
-            <strong className="font-mono">
-              {formatUsd(previewConverted.amountUsd)}
-            </strong>{" "}
-            (tasa:{" "}
-            <span className="font-mono">{previewConverted.rateApplied}</span>)
+            <strong>{formatUsd(previewConverted.amountUsd)}</strong> (tasa:{" "}
+            <span>{previewConverted.rateApplied}</span>)
           </div>
 
           <div className="grid gap-3 sm:grid-cols-2">

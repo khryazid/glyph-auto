@@ -1,5 +1,5 @@
 import Decimal from "decimal.js";
-import { toDecimal, round2 } from "./money";
+import { formatUsd, round2, toDecimal } from "./money";
 import type {
   DiscountRequest,
   Lead,
@@ -206,17 +206,19 @@ export function evaluateDeliveryGate(
   const blockers: string[] = [];
   if (!financeOk) {
     blockers.push(
-      `Aún no se puede entregar este carro: falta confirmar el pago completo ${operation.paymentMode === "Contado" ? "de contado" : "de la inicial"} en Administración ($${round2(verifiedTotal)} confirmado de $${round2(required)}).`
+      `Falta confirmar el pago completo ${operation.paymentMode === "Contado" ? "de contado" : "de la inicial"} en Administración (${formatUsd(verifiedTotal.toString())} confirmado de ${formatUsd(required.toString())}).`
     );
   }
   if (!pdiOk) {
     blockers.push(
-      `Aún no se puede entregar este carro: falta completar (${pdiCompletedCount} de 5) y aprobar la revisión de taller.`
+      pdiCompletedCount < 5
+        ? `Falta completar la revisión de taller (${pdiCompletedCount} de 5 puntos listos) y aprobarla.`
+        : "Los 5 puntos de taller están listos, pero falta que Taller apruebe la revisión."
     );
   }
   if (!legalOk) {
     blockers.push(
-      `Aún no se puede entregar este carro: faltan documentos por completar (${legalMissingLabels.join(", ")}).`
+      `Faltan documentos legales por completar: ${legalMissingLabels.join(", ")}.`
     );
   }
 

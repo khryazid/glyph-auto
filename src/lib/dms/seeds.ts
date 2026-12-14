@@ -643,14 +643,14 @@ function buildExtraAuditLogs(): AuditEvent[] {
       category: cat,
       action:
         cat === "Pago"
-          ? `Pago confirmado (OP-${205 + (i % 10)})`
+          ? "Pago confirmado de venta"
           : cat === "Clientes"
             ? "Seguimiento registrado con cliente"
             : cat === "Taller"
-              ? `Punto de revisión completado (UND-${113 + (i % 4)})`
+              ? "Punto de revisión de taller completado"
               : cat === "Entrega"
-                ? `Vehículo entregado al cliente (OP-${205 + (i % 10)})`
-                : `Actualización operativa (UND-${110 + (i % 6)})`,
+                ? "Vehículo entregado al cliente"
+                : "Actualización de inventario",
       actorName: actor.name,
       actorRole: actor.role,
       entityType: cat === "Pago" ? "Pago" : cat === "Clientes" ? "Cliente" : "Vehículo",
@@ -678,7 +678,7 @@ function buildExtraAuditLogs(): AuditEvent[] {
       category: idx % 2 === 0 ? "Entrega" : "Precio",
       action:
         idx % 2 === 0
-          ? `Acta de entrega histórica (OP-${212 + idx})`
+          ? "Acta de entrega emitida"
           : "Ajuste de tarifa mensual",
       actorName: idx % 2 === 0 ? "Elena Zambrano" : "Valeria Duarte",
       actorRole: idx % 2 === 0 ? "legal" : "manager",
@@ -1804,19 +1804,19 @@ export function createDmsSeed(): DmsState {
       {
         id: "AUD-02",
         category: "Pago",
-        action: "Pago inicial verificado (OP-201)",
+        action: "Pago inicial confirmado",
         actorName: "Carolina Peñaloza",
         actorRole: "finance",
         entityType: "Pago",
         entityId: "PAY-301",
-        previousValue: "Pendiente de Verificación",
-        newValue: "Verificado ($11,850.00 USD)",
+        previousValue: "Por confirmar",
+        newValue: "Confirmado ($11,850)",
         createdAt: "2026-12-09T09:15:00.000Z",
       },
       {
         id: "AUD-03",
         category: "Taller",
-        action: "Revisión de taller aprobada (UND-109)",
+        action: "Revisión de taller aprobada",
         actorName: "Marcos Villamizar",
         actorRole: "pdi",
         entityType: "Vehículo",
@@ -1828,13 +1828,13 @@ export function createDmsSeed(): DmsState {
       {
         id: "AUD-04",
         category: "Reserva",
-        action: "Reserva de unidad por 48 horas (VH-08)",
+        action: "Vehículo apartado por 48 horas",
         actorName: "Sofía Morales",
         actorRole: "sales",
         entityType: "Vehículo",
         entityId: "UND-108",
         previousValue: "Disponible",
-        newValue: "Reservado para Gabriel Contreras",
+        newValue: "Apartado para Gabriel Contreras",
         createdAt: "2026-12-14T11:30:00.000Z",
       },
       {
@@ -1846,7 +1846,7 @@ export function createDmsSeed(): DmsState {
         entityType: "Descuento",
         entityId: "DSC-01",
         previousValue: "Tope 4.0%",
-        newValue: "Solicitado 6.5% en UND-104",
+        newValue: "Solicitado 6.5% en Andina SUV Touring",
         createdAt: "2026-12-14T10:15:00.000Z",
       },
       {

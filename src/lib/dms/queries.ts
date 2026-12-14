@@ -1,3 +1,4 @@
+import { formatAuditEntityRef } from "./format";
 import { canEditPdi, projectVehicleForRole } from "./rbac";
 import { getLeadInactivityHours, getPatioAgeDays } from "./rules";
 import type {
@@ -366,7 +367,8 @@ export function consultarHistorialCambios(
       }
 
       if (!q) return true;
-      return `${ev.action} ${ev.actorName} ${ev.entityId} ${ev.previousValue} ${ev.newValue}`
+      const refLabel = formatAuditEntityRef(ev, state);
+      return `${ev.action} ${ev.actorName} ${ev.entityId} ${refLabel.primary} ${refLabel.secondary ?? ""} ${ev.previousValue} ${ev.newValue}`
         .toLowerCase()
         .includes(q);
     })

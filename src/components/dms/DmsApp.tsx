@@ -327,7 +327,9 @@ export function DmsApp() {
         <div
           role="status"
           aria-live="polite"
-          className={`print:hidden fixed right-4 bottom-24 z-50 flex max-w-md items-center gap-2.5 rounded-xl border px-3.5 py-2.5 text-xs font-semibold shadow-lg md:bottom-5 ${
+          className={`print:hidden fixed right-4 z-50 flex max-w-md items-center gap-2.5 rounded-xl border px-3.5 py-2.5 text-xs font-semibold shadow-lg md:bottom-5 ${
+            activeModule === "quoter" ? "bottom-36" : "bottom-20"
+          } ${
             toast.isErr
               ? "border-rose-300 bg-rose-50 text-rose-900"
               : "border-slate-800 bg-slate-900 text-white"

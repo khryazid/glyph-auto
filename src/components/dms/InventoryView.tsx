@@ -9,9 +9,11 @@ import {
   Plus,
   Search,
 } from "lucide-react";
+import { HorizontalScrollStrip } from "@/components/HorizontalScrollStrip";
 import { ListPaginationBar } from "@/components/ListPaginationBar";
 import { NativeDialog } from "@/components/NativeDialog";
 import { SlideOverDrawer } from "@/components/SlideOverDrawer";
+import { pluralize } from "@/lib/dms/format";
 import { formatLocal, formatUsd, usdToLocal } from "@/lib/dms/money";
 import { consultarVehiculos } from "@/lib/dms/queries";
 import {
@@ -373,10 +375,10 @@ export function InventoryView({
           </button>
         </div>
 
-        {/* Buscador y filtros */}
-        <div className="flex flex-col gap-2.5 lg:flex-row lg:items-center lg:justify-between">
+        {/* Buscador y filtros en 2 filas limpias */}
+        <div className="space-y-2.5">
           <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-            <div className="relative flex-1 sm:w-72 sm:flex-none">
+            <div className="relative flex-1 sm:max-w-md">
               <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
               <input
                 type="search"
@@ -398,7 +400,7 @@ export function InventoryView({
                 setBodyFilter(e.target.value as BodyType | "Todas");
                 resetPaging();
               }}
-              className="min-h-[44px] rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-semibold text-slate-700"
+              className="min-h-[44px] sm:w-48 rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-semibold text-slate-700"
             >
               <option value="Todas">Todos los tipos</option>
               <option value="SUV">SUV</option>
@@ -409,14 +411,30 @@ export function InventoryView({
           </div>
 
           {pestana === "activos" && (
-            <div className="flex w-full min-w-0 items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5 lg:w-auto">
+            <HorizontalScrollStrip className="flex w-full min-w-0 items-center gap-1.5 overflow-x-auto pr-8 pb-0.5 md:flex-wrap md:overflow-visible md:pr-0">
+              <button
+                type="button"
+                onClick={() => {
+                  setStatusFilter("Todos");
+                  setSoloEnvejecidos(false);
+                  resetPaging();
+                }}
+                className={`min-h-[38px] shrink-0 whitespace-nowrap rounded-xl px-3 text-xs font-semibold transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-slate-400/60 ${
+                  statusFilter === "Todos" && !soloEnvejecidos
+                    ? "bg-slate-900 text-white"
+                    : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                }`}
+              >
+                Todos
+              </button>
+
               <button
                 type="button"
                 onClick={() => {
                   setSoloEnvejecidos((prev) => !prev);
                   resetPaging();
                 }}
-                className={`min-h-[38px] shrink-0 whitespace-nowrap rounded-xl border px-3 text-xs font-semibold transition-colors ${
+                className={`min-h-[38px] shrink-0 whitespace-nowrap rounded-xl border px-3 text-xs font-semibold transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-slate-400/60 ${
                   soloEnvejecidos
                     ? "border-rose-300 bg-rose-100 text-rose-900"
                     : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
@@ -424,7 +442,8 @@ export function InventoryView({
               >
                 +45 días en patio
               </button>
-              {ACTIVE_STATUS_OPTIONS.map((st) => (
+
+              {ACTIVE_STATUS_OPTIONS.filter((st) => st !== "Todos").map((st) => (
                 <button
                   key={st}
                   type="button"
@@ -432,7 +451,7 @@ export function InventoryView({
                     setStatusFilter(st);
                     resetPaging();
                   }}
-                  className={`min-h-[38px] shrink-0 whitespace-nowrap rounded-xl px-3 text-xs font-semibold transition-colors ${
+                  className={`min-h-[38px] shrink-0 whitespace-nowrap rounded-xl px-3 text-xs font-semibold transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-slate-400/60 ${
                     statusFilter === st
                       ? "bg-slate-900 text-white"
                       : "bg-slate-100 text-slate-700 hover:bg-slate-200"
@@ -441,7 +460,7 @@ export function InventoryView({
                   {st}
                 </button>
               ))}
-            </div>
+            </HorizontalScrollStrip>
           )}
         </div>
 
@@ -475,34 +494,40 @@ export function InventoryView({
                     key={v.id}
                     className="min-w-0 overflow-hidden rounded-2xl border border-slate-200 bg-white p-4 space-y-3"
                   >
-                    <div className="flex flex-wrap items-start justify-between gap-2">
-                      <div className="flex min-w-0 flex-1 items-center gap-3">
+                    <div className="space-y-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="rounded bg-slate-100 px-2 py-0.5 font-mono text-[10px] font-bold text-slate-700">
+                          {v.stockCode}
+                        </span>
+                        <span
+                          className={`shrink-0 whitespace-nowrap rounded-full border px-2.5 py-0.5 text-[10px] font-semibold ${VEHICLE_STATUS_BADGE[v.status]}`}
+                        >
+                          {v.status}
+                        </span>
+                      </div>
+
+                      <div className="flex min-w-0 items-center gap-3">
                         <VehicleIllustration
                           bodyType={v.bodyType}
                           className="h-10 w-16 shrink-0"
                         />
                         <div className="min-w-0 flex-1">
-                          <div className="truncate text-sm font-bold text-slate-900">
+                          <div className="text-sm font-bold leading-snug text-slate-900">
                             {v.brand} {v.model} ({v.year})
                           </div>
                           <div className="truncate font-mono text-[11px] text-slate-500">
-                            {v.stockCode} · {v.vin}
+                            {v.vin} · {v.plate}
                           </div>
                         </div>
                       </div>
-                      <span
-                        className={`shrink-0 rounded-full border px-2.5 py-0.5 text-[10px] font-semibold ${VEHICLE_STATUS_BADGE[v.status]}`}
-                      >
-                        {v.status}
-                      </span>
                     </div>
 
-                    <div className="flex items-baseline justify-between border-t border-slate-100 pt-2.5">
-                      <div>
+                    <div className="flex items-baseline justify-between gap-2 border-t border-slate-100 pt-2.5">
+                      <div className="min-w-0">
                         <div className="font-display text-lg font-bold tabular-nums text-slate-900">
                           {formatUsd(v.listPriceUsd)}
                         </div>
-                        <div className="font-mono text-[11px] tabular-nums text-slate-500">
+                        <div className="text-[11px] tabular-nums text-slate-500">
                           {formatLocal(
                             usdToLocal(
                               v.listPriceUsd,
@@ -513,41 +538,38 @@ export function InventoryView({
                         </div>
                       </div>
 
-                      <div className="text-right text-[11px]">
-                        {patioAgeDays > 0 && (
-                          <span
-                            className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-mono font-semibold tabular-nums ${
-                              agingAlert === "red"
-                                ? "bg-rose-100 text-rose-800"
-                                : agingAlert === "yellow"
-                                  ? "bg-amber-100 text-amber-800"
-                                  : "bg-slate-100 text-slate-700"
-                            }`}
-                          >
-                            {agingAlert !== "none" && (
-                              <AlertTriangle className="h-3 w-3" />
-                            )}
-                            {patioAgeDays} días
-                          </span>
-                        )}
-                        {showCosts && financials && (
-                          <div className="mt-1 font-mono font-semibold text-emerald-700 tabular-nums">
-                            Margen {formatUsd(financials.projectedProfitUsd)}
-                          </div>
-                        )}
-                      </div>
+                      {(patioAgeDays > 0 || (showCosts && financials)) && (
+                        <div className="shrink-0 text-right text-[11px]">
+                          {patioAgeDays > 0 && (
+                            <span
+                              className={`inline-flex items-center gap-1 whitespace-nowrap rounded-full px-2 py-0.5 font-semibold tabular-nums ${
+                                agingAlert === "red"
+                                  ? "bg-rose-100 text-rose-800"
+                                  : agingAlert === "yellow"
+                                    ? "bg-amber-100 text-amber-800"
+                                    : "bg-slate-100 text-slate-700"
+                              }`}
+                            >
+                              {agingAlert !== "none" && (
+                                <AlertTriangle className="h-3 w-3" />
+                              )}
+                              {pluralize(patioAgeDays, "día", "días")}
+                            </span>
+                          )}
+                          {showCosts && financials && (
+                            <div className="mt-1 font-semibold text-emerald-700 tabular-nums">
+                              Margen {formatUsd(financials.projectedProfitUsd)}
+                            </div>
+                          )}
+                        </div>
+                      )}
                     </div>
 
                     <div className="flex gap-2">
                       <button
                         type="button"
                         onClick={() => openDetail(item)}
-                        className={`inline-flex min-h-[44px] flex-1 items-center justify-center rounded-xl text-xs font-semibold transition-colors ${
-                          v.status === "Disponible" &&
-                          canUseQuoter(currentUser.role)
-                            ? "border border-slate-200 bg-slate-50 text-slate-800 hover:bg-slate-100"
-                            : "bg-slate-900 text-white hover:bg-slate-800"
-                        }`}
+                        className="inline-flex min-h-[44px] flex-1 items-center justify-center rounded-xl border border-slate-200 bg-slate-50 text-xs font-semibold text-slate-800 hover:bg-slate-100 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-slate-400/60"
                       >
                         Ver detalle
                       </button>
@@ -557,7 +579,7 @@ export function InventoryView({
                           <button
                             type="button"
                             onClick={() => onGoToQuoter(v.id)}
-                            className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-slate-900 text-xs font-semibold text-white hover:bg-slate-800"
+                            className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-slate-900 text-xs font-semibold text-white hover:bg-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-slate-400/60"
                           >
                             <span>Cotizar</span>
                             <ArrowRight className="h-3.5 w-3.5" />
@@ -630,10 +652,10 @@ export function InventoryView({
                           </div>
                         </td>
 
-                        <td className="px-4 py-3.5 text-right">
+                        <td className="px-4 py-3.5 text-right whitespace-nowrap">
                           {patioAgeDays > 0 ? (
                             <span
-                              className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-mono text-[11px] font-semibold tabular-nums ${
+                              className={`inline-flex items-center gap-1 whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-semibold tabular-nums ${
                                 agingAlert === "red"
                                   ? "bg-rose-100 text-rose-800"
                                   : agingAlert === "yellow"
@@ -644,18 +666,18 @@ export function InventoryView({
                               {agingAlert !== "none" && (
                                 <AlertTriangle className="h-3 w-3" />
                               )}
-                              {patioAgeDays} días
+                              {pluralize(patioAgeDays, "día", "días")}
                             </span>
                           ) : (
                             <span className="text-slate-400">—</span>
                           )}
                         </td>
 
-                        <td className="px-4 py-3.5 text-right">
-                          <div className="font-mono font-bold tabular-nums text-slate-900">
+                        <td className="px-4 py-3.5 text-right whitespace-nowrap">
+                          <div className="font-bold tabular-nums text-slate-900">
                             {formatUsd(v.listPriceUsd)}
                           </div>
-                          <div className="font-mono text-[10px] tabular-nums text-slate-500">
+                          <div className="text-[10px] tabular-nums text-slate-500">
                             {formatLocal(
                               usdToLocal(
                                 v.listPriceUsd,
@@ -667,14 +689,14 @@ export function InventoryView({
                         </td>
 
                         {showCosts && (
-                          <td className="px-4 py-3.5 text-right">
+                          <td className="px-4 py-3.5 text-right whitespace-nowrap">
                             {financials ? (
                               <>
-                                <div className="font-mono font-semibold tabular-nums text-slate-800">
+                                <div className="font-semibold tabular-nums text-slate-800">
                                   {formatUsd(financials.totalRealCostUsd)}
                                 </div>
                                 <div
-                                  className={`font-mono text-[11px] font-bold tabular-nums ${
+                                  className={`text-[11px] font-bold tabular-nums ${
                                     Number(financials.projectedProfitUsd) >= 0
                                       ? "text-emerald-700"
                                       : "text-rose-600"
@@ -689,9 +711,9 @@ export function InventoryView({
                           </td>
                         )}
 
-                        <td className="px-4 py-3.5">
+                        <td className="px-4 py-3.5 whitespace-nowrap">
                           <span
-                            className={`inline-flex rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${VEHICLE_STATUS_BADGE[v.status]}`}
+                            className={`inline-flex whitespace-nowrap rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${VEHICLE_STATUS_BADGE[v.status]}`}
                           >
                             {v.status}
                           </span>
@@ -702,12 +724,12 @@ export function InventoryView({
                           )}
                         </td>
 
-                        <td className="px-4 py-3.5 text-right">
-                          <div className="inline-flex flex-wrap justify-end gap-1.5">
+                        <td className="px-4 py-3.5 text-right whitespace-nowrap">
+                          <div className="inline-flex flex-nowrap items-center justify-end gap-1.5">
                             <button
                               type="button"
                               onClick={() => openDetail(item)}
-                              className="min-h-[36px] rounded-lg border border-slate-200 bg-white px-3 text-[11px] font-semibold text-slate-800 hover:bg-slate-100"
+                              className="min-h-[36px] whitespace-nowrap rounded-lg border border-slate-200 bg-white px-3 text-[11px] font-semibold text-slate-800 hover:bg-slate-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-slate-400/60"
                             >
                               Ver detalle
                             </button>
@@ -716,7 +738,7 @@ export function InventoryView({
                                 <button
                                   type="button"
                                   onClick={() => onGoToQuoter(v.id)}
-                                  className="inline-flex min-h-[36px] items-center gap-1 rounded-lg bg-slate-900 px-3 text-[11px] font-semibold text-white hover:bg-slate-800"
+                                  className="inline-flex min-h-[36px] whitespace-nowrap items-center gap-1 rounded-lg bg-slate-900 px-3 text-[11px] font-semibold text-white hover:bg-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-slate-400/60"
                                 >
                                   <span>Cotizar</span>
                                   <ArrowRight className="h-3 w-3" />
@@ -811,7 +833,7 @@ export function InventoryView({
                 <div className="font-display text-xl font-bold tabular-nums text-slate-900">
                   {formatUsd(selectedItem.vehicle.listPriceUsd)}
                 </div>
-                <div className="font-mono text-[11px] tabular-nums text-slate-500">
+                <div className="text-[11px] tabular-nums text-slate-500">
                   {formatLocal(
                     usdToLocal(
                       selectedItem.vehicle.listPriceUsd,
@@ -880,7 +902,7 @@ export function InventoryView({
                         aria-label="Editar precio de venta USD"
                         value={priceDraft}
                         onChange={(e) => setPriceDraft(e.target.value)}
-                        className="min-h-[40px] w-28 rounded-lg border border-slate-300 px-2.5 font-mono text-xs font-bold tabular-nums"
+                        className="min-h-[40px] w-28 rounded-lg border border-slate-300 px-2.5 text-xs font-bold tabular-nums"
                       />
                       <button
                         type="submit"
@@ -897,7 +919,7 @@ export function InventoryView({
                     <div className="text-[11px] text-slate-500">
                       Costo de compra
                     </div>
-                    <div className="font-mono text-sm font-bold tabular-nums">
+                    <div className="text-sm font-bold tabular-nums">
                       {formatUsd(selectedItem.financials.acquisitionCostUsd)}
                     </div>
                   </div>
@@ -905,7 +927,7 @@ export function InventoryView({
                     <div className="text-[11px] text-slate-500">
                       Gastos de taller
                     </div>
-                    <div className="font-mono text-sm font-bold tabular-nums text-amber-700">
+                    <div className="text-sm font-bold tabular-nums text-amber-700">
                       {formatUsd(selectedItem.financials.pdiExpensesUsd)}
                     </div>
                   </div>
@@ -913,7 +935,7 @@ export function InventoryView({
                     <div className="text-[11px] text-slate-500">
                       Trámites y otros
                     </div>
-                    <div className="font-mono text-sm font-bold tabular-nums text-amber-700">
+                    <div className="text-sm font-bold tabular-nums text-amber-700">
                       {formatUsd(selectedItem.financials.legalAndOpsExpensesUsd)}
                     </div>
                   </div>
@@ -921,7 +943,7 @@ export function InventoryView({
                     <div className="text-[11px] text-slate-300">
                       Costo total y ganancia
                     </div>
-                    <div className="font-mono text-sm font-bold tabular-nums">
+                    <div className="text-sm font-bold tabular-nums">
                       {formatUsd(selectedItem.financials.totalRealCostUsd)}
                     </div>
                     <div className="text-[10px] font-semibold text-emerald-400 tabular-nums">
@@ -957,7 +979,7 @@ export function InventoryView({
                           <span className="font-semibold">{exp.kind}:</span>{" "}
                           {exp.description}
                         </div>
-                        <span className="font-mono font-bold tabular-nums">
+                        <span className="font-bold tabular-nums">
                           {formatUsd(exp.amountUsd)}
                         </span>
                       </div>
@@ -994,7 +1016,7 @@ export function InventoryView({
                     value={expAmount}
                     onChange={(e) => setExpAmount(e.target.value)}
                     placeholder="Monto en USD"
-                    className="field-control min-h-[44px] rounded-xl border border-slate-300 bg-white px-3 font-mono text-xs font-bold tabular-nums"
+                    className="field-control min-h-[44px] rounded-xl border border-slate-300 bg-white px-3 text-xs font-bold tabular-nums"
                   />
                   <input
                     required
@@ -1071,7 +1093,7 @@ export function InventoryView({
                 type="number"
                 value={nYear}
                 onChange={(e) => setNYear(e.target.value)}
-                className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-300 px-3 font-mono text-xs"
+                className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-300 px-3 text-xs tabular-nums"
               />
             </label>
             <label className="text-xs">
@@ -1143,7 +1165,7 @@ export function InventoryView({
                 min="0"
                 value={nKm}
                 onChange={(e) => setNKm(e.target.value)}
-                className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-300 px-3 font-mono text-xs"
+                className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-300 px-3 text-xs tabular-nums"
               />
             </label>
           </div>
@@ -1186,7 +1208,7 @@ export function InventoryView({
                 min="1"
                 value={nAcqCost}
                 onChange={(e) => setNAcqCost(e.target.value)}
-                className="field-control mt-1 min-h-[44px] w-full rounded-xl border border-slate-300 px-3 font-mono text-xs font-bold"
+                className="field-control mt-1 min-h-[44px] w-full rounded-xl border border-slate-300 px-3 text-xs font-bold tabular-nums"
               />
             </label>
           ) : (
@@ -1207,7 +1229,7 @@ export function InventoryView({
               min="1"
               value={nListPrice}
               onChange={(e) => setNListPrice(e.target.value)}
-              className="field-control mt-1 min-h-[44px] w-full rounded-xl border border-slate-300 px-3 font-mono text-xs font-bold"
+              className="field-control mt-1 min-h-[44px] w-full rounded-xl border border-slate-300 px-3 text-xs font-bold tabular-nums"
             />
           </label>
 

@@ -5,6 +5,7 @@ import {
   AlertOctagon,
   Banknote,
   CheckCircle2,
+  ChevronDown,
   ClipboardCheck,
   FileCheck2,
   Lock,
@@ -17,7 +18,8 @@ import {
 } from "lucide-react";
 import { ListPaginationBar } from "@/components/ListPaginationBar";
 import { NativeDialog } from "@/components/NativeDialog";
-import { formatUsd } from "@/lib/dms/money";
+import { pluralize } from "@/lib/dms/format";
+import { formatLocal, formatUsd } from "@/lib/dms/money";
 import { consultarEntregasEntregadas } from "@/lib/dms/queries";
 import {
   canAddVehicleExpense,
@@ -100,6 +102,8 @@ export function DeliveryGateView({
   const [deliveredSearch, setDeliveredSearch] = useState("");
   const [deliveredPage, setDeliveredPage] = useState(1);
   const [deliveredMobileBatches, setDeliveredMobileBatches] = useState(1);
+  const [expandedOpId, setExpandedOpId] = useState<string | null>(null);
+  const [expandedPrepId, setExpandedPrepId] = useState<string | null>(null);
   const topRef = useRef<HTMLDivElement>(null);
 
   const [actaOpId, setActaOpId] = useState<string | null>(null);
@@ -142,6 +146,28 @@ export function DeliveryGateView({
         (v.status === "En Tránsito" && pdiByVehicleId.has(v.id))
     );
   }, [pdiByVehicleId, state.vehicles]);
+
+  const effectiveExpandedOpId = useMemo(() => {
+    if (expandedOpId === "__none__") return null;
+    if (
+      expandedOpId &&
+      inTransitDeliveries.some((o) => o.id === expandedOpId)
+    ) {
+      return expandedOpId;
+    }
+    return inTransitDeliveries[0]?.id ?? null;
+  }, [expandedOpId, inTransitDeliveries]);
+
+  const effectiveExpandedPrepId = useMemo(() => {
+    if (expandedPrepId === "__none__") return null;
+    if (
+      expandedPrepId &&
+      patioPrepUnits.some((v) => v.id === expandedPrepId)
+    ) {
+      return expandedPrepId;
+    }
+    return patioPrepUnits[0]?.id ?? null;
+  }, [expandedPrepId, patioPrepUnits]);
 
   const deliveredDesktop = useMemo(
     () =>
@@ -320,7 +346,7 @@ export function DeliveryGateView({
       {/* PESTAÑA 1: COLA ACTIVA */}
       {pestana === "activa" && (
         <div className="space-y-6">
-          <div className="space-y-5">
+          <div className="space-y-3.5">
             {inTransitDeliveries.map((op) => {
               const vehicle = vehicleById.get(op.vehicleId);
               const pdi = pdiByVehicleId.get(op.vehicleId);
@@ -331,10 +357,14 @@ export function DeliveryGateView({
                 pdi,
                 legal
               );
-              const pendingPays = state.payments.filter(
-                (p) =>
-                  p.operationId === op.id &&
-                  p.status === "Pendiente de Verificación"
+              const opPayments = state.payments.filter(
+                (p) => p.operationId === op.id
+              );
+              const pendingPays = opPayments.filter(
+                (p) => p.status === "Pendiente de Verificación"
+              );
+              const verifiedPays = opPayments.filter(
+                (p) => p.status === "Verificado"
               );
               const vehExpenses = state.expenses.filter(
                 (e) => e.vehicleId === op.vehicleId
@@ -344,353 +374,490 @@ export function DeliveryGateView({
                 (gate.pdiCompletedCount / 5) * 100
               );
               const legalPct = Math.round((gate.legalCompletedCount / 5) * 100);
+              const isExpanded = effectiveExpandedOpId === op.id;
 
               return (
                 <section
                   key={op.id}
-                  className="rounded-2xl border border-slate-200/80 bg-white p-4 sm:p-5 space-y-4"
+                  className="overflow-hidden rounded-2xl border border-slate-200/80 bg-white"
                 >
-                  <div className="flex flex-col gap-3 border-b border-slate-100 pb-4 sm:flex-row sm:items-center sm:justify-between">
-                    <div>
+                  <button
+                    type="button"
+                    aria-expanded={isExpanded}
+                    onClick={() =>
+                      setExpandedOpId(isExpanded ? "__none__" : op.id)
+                    }
+                    className="flex w-full items-start justify-between gap-3 p-4 sm:p-5 text-left hover:bg-slate-50/70 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-slate-400/60"
+                  >
+                    <div className="min-w-0 flex-1 space-y-2">
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="rounded-lg bg-amber-100 px-2.5 py-0.5 font-mono text-xs font-bold text-amber-900">
                           {op.id}
                         </span>
-                        <h2 className="text-base font-bold text-slate-900">
+                        <h2 className="text-sm sm:text-base font-bold text-slate-900">
                           {vehicle
                             ? `${vehicle.brand} ${vehicle.model} ${vehicle.version} (${vehicle.year})`
                             : op.vehicleId}
                         </h2>
                         {vehicle && (
                           <span className="rounded bg-slate-100 px-2 py-0.5 font-mono text-[11px] text-slate-700">
-                            {vehicle.stockCode} · Serial {vehicle.vin}
+                            {vehicle.stockCode}
                           </span>
                         )}
                       </div>
-                      <p className="mt-1 text-xs text-slate-600">
+
+                      <p className="text-xs text-slate-600">
                         Cliente:{" "}
                         <strong className="text-slate-900">
                           {op.customerName}
                         </strong>{" "}
-                        ({op.customerDoc}) · Vendedor: {op.advisorName} · Pago:{" "}
-                        <strong>{op.paymentMode}</strong>
+                        · Pago: <strong>{op.paymentMode}</strong>
                       </p>
-                    </div>
 
-                    {gate.canDeliver ? (
-                      <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-300 bg-emerald-100 px-3 py-1 text-xs font-bold text-emerald-800">
-                        <ShieldCheck className="h-4 w-4" />
-                        Todo listo para entregar
-                      </span>
-                    ) : (
-                      <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-300 bg-amber-100 px-3 py-1 text-xs font-bold text-amber-800">
-                        <ShieldAlert className="h-4 w-4" />
-                        Faltan pasos ({gate.blockers.length})
-                      </span>
-                    )}
-                  </div>
-
-                  {/* 3 Pasos Obligatorios */}
-                  <div className="grid gap-4 lg:grid-cols-3">
-                    {/* 1. PAGO EN ADMINISTRACIÓN */}
-                    <div
-                      className={`rounded-2xl border p-4 space-y-3 ${
-                        gate.financeOk
-                          ? "border-emerald-200 bg-emerald-50/40"
-                          : "border-amber-200 bg-amber-50/40"
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="flex items-center gap-1.5 text-xs font-bold text-slate-900">
-                          <Banknote className="h-4 w-4 text-slate-700" />
-                          1. Pago confirmado
-                        </span>
+                      {/* 3 Píldoras de avance siempre visibles */}
+                      <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
                         <span
-                          className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
+                          className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
                             gate.financeOk
                               ? "bg-emerald-100 text-emerald-800"
                               : "bg-amber-100 text-amber-800"
                           }`}
                         >
-                          {gate.financeOk ? "Confirmado" : "Pendiente"}
-                        </span>
-                      </div>
-
-                      <div className="space-y-1 text-xs text-slate-700 tabular-nums">
-                        <div className="flex justify-between">
-                          <span>Requerido ({op.paymentMode}):</span>
-                          <strong className="font-mono">
-                            {formatUsd(gate.requiredAmountUsd)}
-                          </strong>
-                        </div>
-                        <div className="flex justify-between">
-                          <span>Confirmado en banco:</span>
-                          <strong
-                            className={`font-mono ${
-                              gate.financeOk
-                                ? "text-emerald-700"
-                                : "text-amber-700"
-                            }`}
-                          >
-                            {formatUsd(gate.verifiedAmountUsd)}
-                          </strong>
-                        </div>
-                      </div>
-
-                      {pendingPays.length > 0 && (
-                        <div className="space-y-2 border-t border-amber-200/70 pt-2.5">
-                          {pendingPays.map((p) => (
-                            <div
-                              key={p.id}
-                              className="flex items-center justify-between gap-2 rounded-xl bg-white p-2.5 text-xs"
-                            >
-                              <div>
-                                <div className="font-mono font-bold text-slate-900">
-                                  {formatUsd(p.amountUsd)}
-                                </div>
-                                <div className="text-[11px] text-slate-500">
-                                  Ref: {p.reference}
-                                </div>
-                              </div>
-                              {canVerify ? (
-                                <button
-                                  type="button"
-                                  onClick={() => handleVerifyPending(p.id)}
-                                  className="min-h-[40px] rounded-xl bg-emerald-600 px-3 text-xs font-semibold text-white hover:bg-emerald-700"
-                                >
-                                  Confirmar
-                                </button>
-                              ) : (
-                                <span className="text-[11px] text-slate-500">
-                                  Lo confirma Administración
-                                </span>
-                              )}
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-
-                    {/* 2. REVISIÓN DE TALLER */}
-                    <div
-                      className={`rounded-2xl border p-4 space-y-3 ${
-                        gate.pdiOk
-                          ? "border-emerald-200 bg-emerald-50/40"
-                          : "border-slate-200 bg-slate-50/60"
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="flex items-center gap-1.5 text-xs font-bold text-slate-900">
-                          <Wrench className="h-4 w-4 text-slate-700" />
-                          2. Revisión de taller
+                          Pago: {gate.financeOk ? "Confirmado" : "Pendiente"}
                         </span>
                         <span
-                          className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
+                          className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold tabular-nums ${
                             gate.pdiOk
                               ? "bg-emerald-100 text-emerald-800"
-                              : "bg-slate-200 text-slate-700"
+                              : "bg-slate-100 text-slate-700"
                           }`}
                         >
-                          {gate.pdiCompletedCount} de 5 listos
-                        </span>
-                      </div>
-
-                      <div className="h-2 w-full overflow-hidden rounded-full bg-slate-200">
-                        <div
-                          className={`h-full transition-all duration-200 ${
-                            gate.pdiOk ? "bg-emerald-600" : "bg-slate-900"
-                          }`}
-                          style={{ width: `${workshopPct}%` }}
-                        />
-                      </div>
-
-                      {pdi ? (
-                        <div className="space-y-2">
-                          {WORKSHOP_ITEMS.map((item) => {
-                            const checked = Boolean(pdi[item.key]);
-                            return (
-                              <label
-                                key={item.key}
-                                className={`flex min-h-[44px] cursor-pointer items-center gap-3 rounded-xl border px-3 py-2 text-xs transition-colors ${
-                                  checked
-                                    ? "border-emerald-200 bg-white text-slate-900 font-medium"
-                                    : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
-                                } ${!canWorkshop ? "cursor-default opacity-80" : ""}`}
-                              >
-                                <input
-                                  type="checkbox"
-                                  disabled={!canWorkshop}
-                                  checked={checked}
-                                  onChange={(e) =>
-                                    handleToggleWorkshop(
-                                      op.vehicleId,
-                                      item.key,
-                                      e.target.checked
-                                    )
-                                  }
-                                  className="h-5 w-5 shrink-0 rounded border-slate-300 accent-slate-900"
-                                />
-                                <span className="flex-1">{item.label}</span>
-                              </label>
-                            );
-                          })}
-
-                          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                            {canExpense && (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setExpenseVehicleId(op.vehicleId);
-                                  setExpKind("Preparación y taller");
-                                  setExpCategory("Taller y preparación");
-                                }}
-                                className="inline-flex min-h-[40px] items-center gap-1 rounded-xl border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-100"
-                              >
-                                <Plus className="h-3.5 w-3.5" />
-                                Agregar gasto ({vehExpenses.length})
-                              </button>
-                            )}
-                            {canWorkshop && !pdi.approved && (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  handleApproveWorkshop(op.vehicleId)
-                                }
-                                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 text-xs font-semibold text-white hover:bg-slate-800"
-                              >
-                                <ClipboardCheck className="h-4 w-4" />
-                                Aprobar revisión
-                              </button>
-                            )}
-                            {pdi.approved && (
-                              <span className="text-[11px] font-semibold text-emerald-700">
-                                Aprobado por {pdi.approvedByName}
-                              </span>
-                            )}
-                          </div>
-                        </div>
-                      ) : (
-                        <p className="text-xs text-slate-500">
-                          Revisión de taller aún no iniciada.
-                        </p>
-                      )}
-                    </div>
-
-                    {/* 3. TRÁMITES Y DOCUMENTOS */}
-                    <div
-                      className={`rounded-2xl border p-4 space-y-3 ${
-                        gate.legalOk
-                          ? "border-emerald-200 bg-emerald-50/40"
-                          : "border-slate-200 bg-slate-50/60"
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="flex items-center gap-1.5 text-xs font-bold text-slate-900">
-                          <FileCheck2 className="h-4 w-4 text-slate-700" />
-                          3. Trámites y documentos
+                          Taller: {gate.pdiCompletedCount}/5
+                          {pdi?.approved ? " listo" : ""}
                         </span>
                         <span
-                          className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
+                          className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold tabular-nums ${
                             gate.legalOk
                               ? "bg-emerald-100 text-emerald-800"
-                              : "bg-slate-200 text-slate-700"
+                              : "bg-slate-100 text-slate-700"
                           }`}
                         >
-                          {gate.legalCompletedCount} de 5 listos
+                          Documentos: {gate.legalCompletedCount}/5
                         </span>
                       </div>
+                    </div>
 
-                      <div className="h-2 w-full overflow-hidden rounded-full bg-slate-200">
-                        <div
-                          className={`h-full transition-all duration-200 ${
-                            gate.legalOk ? "bg-emerald-600" : "bg-slate-900"
-                          }`}
-                          style={{ width: `${legalPct}%` }}
-                        />
+                    <div className="flex shrink-0 flex-col items-end gap-2">
+                      <div className="flex items-center gap-2">
+                        {gate.canDeliver ? (
+                          <span className="inline-flex items-center gap-1 rounded-full border border-emerald-300 bg-emerald-100 px-2.5 py-1 text-[11px] font-bold text-emerald-800 whitespace-nowrap">
+                            <ShieldCheck className="h-3.5 w-3.5" />
+                            <span className="hidden sm:inline">
+                              Listo para entregar
+                            </span>
+                            <span className="sm:hidden">Listo</span>
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-amber-100 px-2.5 py-1 text-[11px] font-bold text-amber-800 whitespace-nowrap tabular-nums">
+                            <ShieldAlert className="h-3.5 w-3.5" />
+                            {gate.blockers.length === 1
+                              ? "Falta 1 paso"
+                              : `Faltan ${gate.blockers.length} pasos`}
+                          </span>
+                        )}
+                        <span className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 text-slate-600">
+                          <ChevronDown
+                            className={`h-4 w-4 transition-transform duration-200 ${
+                              isExpanded ? "rotate-180" : ""
+                            }`}
+                          />
+                        </span>
                       </div>
+                    </div>
+                  </button>
 
-                      {legal ? (
-                        <div className="space-y-2">
-                          {LEGAL_ITEMS.map((item) => {
-                            const checked = Boolean(legal[item.key]);
-                            return (
-                              <label
-                                key={item.key}
-                                className={`flex min-h-[44px] cursor-pointer items-center gap-3 rounded-xl border px-3 py-2 text-xs transition-colors ${
-                                  checked
-                                    ? "border-emerald-200 bg-white text-slate-900 font-medium"
-                                    : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
-                                } ${!canLegal ? "cursor-default opacity-80" : ""}`}
+                  {isExpanded && (
+                    <div className="border-t border-slate-100 p-4 sm:p-5 space-y-4">
+                      {vehicle && (
+                        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-slate-50 px-3.5 py-2 text-[11px] text-slate-600">
+                          <span>
+                            Doc: <span className="font-mono">{op.customerDoc}</span>{" "}
+                            · Vendedor: <strong>{op.advisorName}</strong>
+                          </span>
+                          <span>
+                            Serial (VIN):{" "}
+                            <span className="font-mono font-semibold text-slate-800">
+                              {vehicle.vin}
+                            </span>
+                          </span>
+                        </div>
+                      )}
+
+                      {/* 3 Pasos Obligatorios */}
+                      <div className="grid gap-4 lg:grid-cols-3">
+                        {/* 1. PAGO EN ADMINISTRACIÓN */}
+                        <div
+                          className={`rounded-2xl border p-4 space-y-3 ${
+                            gate.financeOk
+                              ? "border-emerald-200 bg-emerald-50/40"
+                              : "border-amber-200 bg-amber-50/40"
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="flex items-center gap-1.5 text-xs font-bold text-slate-900">
+                              <Banknote className="h-4 w-4 text-slate-700" />
+                              1. Pago confirmado
+                            </span>
+                            <span
+                              className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
+                                gate.financeOk
+                                  ? "bg-emerald-100 text-emerald-800"
+                                  : "bg-amber-100 text-amber-800"
+                              }`}
+                            >
+                              {gate.financeOk ? "Confirmado" : "Pendiente"}
+                            </span>
+                          </div>
+
+                          <div className="space-y-1 text-xs text-slate-700 tabular-nums">
+                            <div className="flex justify-between">
+                              <span>Requerido ({op.paymentMode}):</span>
+                              <strong className="font-bold text-slate-900">
+                                {formatUsd(gate.requiredAmountUsd)}
+                              </strong>
+                            </div>
+                            <div className="flex justify-between">
+                              <span>Confirmado en banco:</span>
+                              <strong
+                                className={`font-bold ${
+                                  gate.financeOk
+                                    ? "text-emerald-700"
+                                    : "text-amber-700"
+                                }`}
                               >
-                                <input
-                                  type="checkbox"
-                                  disabled={!canLegal}
-                                  checked={checked}
-                                  onChange={(e) =>
-                                    handleToggleLegal(
-                                      op.id,
-                                      item.key,
-                                      e.target.checked
-                                    )
-                                  }
-                                  className="h-5 w-5 shrink-0 rounded border-slate-300 accent-slate-900"
-                                />
-                                <span className="flex-1">{item.label}</span>
-                              </label>
-                            );
-                          })}
-                          {legal.notes && (
-                            <p className="pt-1 text-[11px] text-slate-500">
-                              Nota: {legal.notes}
+                                {formatUsd(gate.verifiedAmountUsd)}
+                              </strong>
+                            </div>
+                          </div>
+
+                          {verifiedPays.length > 0 && (
+                            <div className="space-y-1.5 border-t border-emerald-200/70 pt-2.5">
+                              <div className="text-[11px] font-bold text-emerald-900">
+                                Respaldo de pago confirmado
+                              </div>
+                              {verifiedPays.map((p) => (
+                                <div
+                                  key={p.id}
+                                  className="rounded-xl border border-emerald-200/80 bg-white px-2.5 py-2 text-[11px] space-y-0.5"
+                                >
+                                  <div className="flex items-center justify-between font-semibold text-slate-900">
+                                    <span>{p.method}</span>
+                                    <span className="tabular-nums">
+                                      {formatUsd(p.amountUsd)}
+                                    </span>
+                                  </div>
+                                  {p.currency === "LOCAL" && (
+                                    <div className="text-[10px] text-slate-500 tabular-nums">
+                                      {formatLocal(
+                                        p.amountOriginal,
+                                        state.policy.localCurrencyLabel
+                                      )}{" "}
+                                      (tasa {p.exchangeRateApplied})
+                                    </div>
+                                  )}
+                                  <div className="text-[10px] text-slate-500">
+                                    Ref:{" "}
+                                    <span className="font-mono text-slate-700">
+                                      {p.reference}
+                                    </span>{" "}
+                                    ·{" "}
+                                    {(p.verifiedAt ?? p.createdAt).slice(0, 10)}
+                                  </div>
+                                  <div className="text-[10px] text-emerald-700 font-medium">
+                                    Confirmó: {p.verifiedByName ?? p.recordedByName}
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+
+                          {pendingPays.length > 0 && (
+                            <div className="space-y-2 border-t border-amber-200/70 pt-2.5">
+                              {pendingPays.map((p) => (
+                                <div
+                                  key={p.id}
+                                  className="flex items-center justify-between gap-2 rounded-xl bg-white p-2.5 text-xs"
+                                >
+                                  <div>
+                                    <div className="font-bold text-slate-900 tabular-nums">
+                                      {formatUsd(p.amountUsd)}
+                                    </div>
+                                    <div className="text-[11px] text-slate-500">
+                                      Ref:{" "}
+                                      <span className="font-mono">
+                                        {p.reference}
+                                      </span>
+                                    </div>
+                                  </div>
+                                  {canVerify ? (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleVerifyPending(p.id)}
+                                      className="min-h-[40px] rounded-xl bg-emerald-600 px-3 text-xs font-semibold text-white hover:bg-emerald-700"
+                                    >
+                                      Confirmar
+                                    </button>
+                                  ) : (
+                                    <span className="text-[11px] text-slate-500">
+                                      Lo confirma Administración
+                                    </span>
+                                  )}
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+
+                        {/* 2. REVISIÓN DE TALLER */}
+                        <div
+                          className={`rounded-2xl border p-4 space-y-3 ${
+                            gate.pdiOk
+                              ? "border-emerald-200 bg-emerald-50/40"
+                              : "border-slate-200 bg-slate-50/60"
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="flex items-center gap-1.5 text-xs font-bold text-slate-900">
+                              <Wrench className="h-4 w-4 text-slate-700" />
+                              2. Revisión de taller
+                            </span>
+                            <span
+                              className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold tabular-nums ${
+                                gate.pdiOk
+                                  ? "bg-emerald-100 text-emerald-800"
+                                  : "bg-slate-200 text-slate-700"
+                              }`}
+                            >
+                              {gate.pdiCompletedCount} de 5 listos
+                            </span>
+                          </div>
+
+                          <div className="h-2 w-full overflow-hidden rounded-full bg-slate-200">
+                            <div
+                              className={`h-full transition-all duration-200 ${
+                                gate.pdiOk ? "bg-emerald-600" : "bg-slate-900"
+                              }`}
+                              style={{ width: `${workshopPct}%` }}
+                            />
+                          </div>
+
+                          {pdi ? (
+                            <div className="space-y-2">
+                              {WORKSHOP_ITEMS.map((item) => {
+                                const checked = Boolean(pdi[item.key]);
+                                return (
+                                  <label
+                                    key={item.key}
+                                    className={`flex min-h-[44px] cursor-pointer items-center gap-3 rounded-xl border px-3 py-2 text-xs transition-colors ${
+                                      checked
+                                        ? "border-emerald-200 bg-white text-slate-900 font-medium"
+                                        : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                                    } ${!canWorkshop ? "cursor-default opacity-80" : ""}`}
+                                  >
+                                    <input
+                                      type="checkbox"
+                                      disabled={!canWorkshop}
+                                      checked={checked}
+                                      onChange={(e) =>
+                                        handleToggleWorkshop(
+                                          op.vehicleId,
+                                          item.key,
+                                          e.target.checked
+                                        )
+                                      }
+                                      className="h-5 w-5 shrink-0 rounded border-slate-300 accent-slate-900"
+                                    />
+                                    <span className="flex-1">{item.label}</span>
+                                  </label>
+                                );
+                              })}
+
+                              <div className="space-y-2 pt-1">
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  {canExpense && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setExpenseVehicleId(op.vehicleId);
+                                        setExpKind("Preparación y taller");
+                                        setExpCategory("Taller y preparación");
+                                      }}
+                                      className="inline-flex min-h-[40px] items-center gap-1 rounded-xl border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                                    >
+                                      <Plus className="h-3.5 w-3.5" />
+                                      Agregar gasto ({vehExpenses.length})
+                                    </button>
+                                  )}
+                                  {canWorkshop && !pdi.approved && (
+                                    <button
+                                      type="button"
+                                      disabled={gate.pdiCompletedCount < 5}
+                                      onClick={() =>
+                                        handleApproveWorkshop(op.vehicleId)
+                                      }
+                                      className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-500"
+                                    >
+                                      <ClipboardCheck className="h-4 w-4" />
+                                      Aprobar revisión
+                                    </button>
+                                  )}
+                                  {pdi.approved && (
+                                    <span className="text-[11px] font-semibold text-emerald-700">
+                                      Aprobado por {pdi.approvedByName}
+                                    </span>
+                                  )}
+                                </div>
+                                {canWorkshop &&
+                                  !pdi.approved &&
+                                  gate.pdiCompletedCount < 5 && (
+                                    <p className="text-[11px] font-medium text-amber-800">
+                                      {5 - gate.pdiCompletedCount === 1
+                                        ? "Falta"
+                                        : "Faltan"}{" "}
+                                      {pluralize(
+                                        5 - gate.pdiCompletedCount,
+                                        "punto",
+                                        "puntos"
+                                      )}{" "}
+                                      por marcar para aprobar.
+                                    </p>
+                                  )}
+                              </div>
+                            </div>
+                          ) : (
+                            <p className="text-xs text-slate-500">
+                              Revisión de taller aún no iniciada.
                             </p>
                           )}
                         </div>
-                      ) : (
-                        <p className="text-xs text-slate-500">
-                          Carpeta legal aún sin abrir.
-                        </p>
-                      )}
-                    </div>
-                  </div>
 
-                  {/* Pie de entrega */}
-                  <div className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-slate-50 p-4 sm:flex-row sm:items-center sm:justify-between">
-                    <div className="space-y-1 text-xs">
-                      {gate.canDeliver ? (
-                        <p className="flex items-center gap-1.5 font-semibold text-emerald-800">
-                          <CheckCircle2 className="h-4 w-4 text-emerald-600" />
-                          Todo está completo y aprobado. Ya puedes entregar el
-                          vehículo al cliente.
-                        </p>
-                      ) : (
-                        <div className="space-y-1">
-                          <p className="flex items-center gap-1.5 font-bold text-rose-800">
-                            <AlertOctagon className="h-4 w-4 text-rose-600" />
-                            No se puede entregar todavía por seguridad:
-                          </p>
-                          <ul className="list-disc pl-5 text-rose-700 space-y-0.5">
-                            {gate.blockers.map((b) => (
-                              <li key={b}>{b}</li>
-                            ))}
-                          </ul>
+                        {/* 3. TRÁMITES Y DOCUMENTOS */}
+                        <div
+                          className={`rounded-2xl border p-4 space-y-3 ${
+                            gate.legalOk
+                              ? "border-emerald-200 bg-emerald-50/40"
+                              : "border-slate-200 bg-slate-50/60"
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="flex items-center gap-1.5 text-xs font-bold text-slate-900">
+                              <FileCheck2 className="h-4 w-4 text-slate-700" />
+                              3. Trámites y documentos
+                            </span>
+                            <span
+                              className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold tabular-nums ${
+                                gate.legalOk
+                                  ? "bg-emerald-100 text-emerald-800"
+                                  : "bg-slate-200 text-slate-700"
+                              }`}
+                            >
+                              {gate.legalCompletedCount} de 5 listos
+                            </span>
+                          </div>
+
+                          <div className="h-2 w-full overflow-hidden rounded-full bg-slate-200">
+                            <div
+                              className={`h-full transition-all duration-200 ${
+                                gate.legalOk ? "bg-emerald-600" : "bg-slate-900"
+                              }`}
+                              style={{ width: `${legalPct}%` }}
+                            />
+                          </div>
+
+                          {legal ? (
+                            <div className="space-y-2">
+                              {LEGAL_ITEMS.map((item) => {
+                                const checked = Boolean(legal[item.key]);
+                                return (
+                                  <label
+                                    key={item.key}
+                                    className={`flex min-h-[44px] cursor-pointer items-center gap-3 rounded-xl border px-3 py-2 text-xs transition-colors ${
+                                      checked
+                                        ? "border-emerald-200 bg-white text-slate-900 font-medium"
+                                        : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                                    } ${!canLegal ? "cursor-default opacity-80" : ""}`}
+                                  >
+                                    <input
+                                      type="checkbox"
+                                      disabled={!canLegal}
+                                      checked={checked}
+                                      onChange={(e) =>
+                                        handleToggleLegal(
+                                          op.id,
+                                          item.key,
+                                          e.target.checked
+                                        )
+                                      }
+                                      className="h-5 w-5 shrink-0 rounded border-slate-300 accent-slate-900"
+                                    />
+                                    <span className="flex-1">{item.label}</span>
+                                  </label>
+                                );
+                              })}
+                              {legal.notes && (
+                                <p className="pt-1 text-[11px] text-slate-500">
+                                  Nota: {legal.notes}
+                                </p>
+                              )}
+                            </div>
+                          ) : (
+                            <p className="text-xs text-slate-500">
+                              Carpeta legal aún sin abrir.
+                            </p>
+                          )}
                         </div>
-                      )}
-                    </div>
+                      </div>
 
-                    <button
-                      type="button"
-                      disabled={!gate.canDeliver || !canLegal}
-                      onClick={() => handleCompleteDelivery(op)}
-                      className="inline-flex min-h-[48px] shrink-0 items-center justify-center gap-2 rounded-xl bg-slate-900 px-5 text-xs font-semibold text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-600"
-                    >
-                      {!gate.canDeliver || !canLegal ? (
-                        <Lock className="h-4 w-4" />
-                      ) : (
-                        <FileCheck2 className="h-4 w-4" />
-                      )}
-                      Generar acta y entregar vehículo
-                    </button>
-                  </div>
+                      {/* Pie de entrega */}
+                      <div className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-slate-50 p-4 sm:flex-row sm:items-center sm:justify-between">
+                        <div className="space-y-1 text-xs">
+                          {gate.canDeliver ? (
+                            <p className="flex items-center gap-1.5 font-semibold text-emerald-800">
+                              <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+                              Todo está completo y aprobado. Ya puedes entregar
+                              el vehículo al cliente.
+                            </p>
+                          ) : (
+                            <div className="space-y-1">
+                              <p className="flex items-center gap-1.5 font-bold text-rose-800">
+                                <AlertOctagon className="h-4 w-4 shrink-0 text-rose-600" />
+                                Aún no se puede entregar este carro:
+                              </p>
+                              <ul className="list-disc pl-5 text-rose-700 space-y-0.5">
+                                {gate.blockers.map((b) => (
+                                  <li key={b}>{b}</li>
+                                ))}
+                              </ul>
+                            </div>
+                          )}
+                        </div>
+
+                        <button
+                          type="button"
+                          disabled={!gate.canDeliver || !canLegal}
+                          onClick={() => handleCompleteDelivery(op)}
+                          className="inline-flex min-h-[48px] shrink-0 items-center justify-center gap-2 rounded-xl bg-slate-900 px-5 text-xs font-semibold text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-600"
+                        >
+                          {!gate.canDeliver || !canLegal ? (
+                            <Lock className="h-4 w-4" />
+                          ) : (
+                            <FileCheck2 className="h-4 w-4" />
+                          )}
+                          Generar acta y entregar vehículo
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </section>
               );
             })}
@@ -703,18 +870,18 @@ export function DeliveryGateView({
           </div>
 
           {patioPrepUnits.length > 0 && (
-            <div className="rounded-2xl border border-slate-200/80 bg-white p-5 space-y-4">
+            <div className="rounded-2xl border border-slate-200/80 bg-white p-4 sm:p-5 space-y-3.5">
               <div>
                 <h2 className="text-sm font-bold text-slate-900">
                   Vehículos en preparación de taller ({patioPrepUnits.length})
                 </h2>
                 <p className="text-xs text-slate-500">
-                  Marca los puntos conforme avanzas en taller y anota gastos de
-                  repuestos o lavado.
+                  Despliega cada vehículo para marcar puntos de taller y anotar
+                  gastos.
                 </p>
               </div>
 
-              <div className="grid gap-4 md:grid-cols-2">
+              <div className="space-y-3">
                 {patioPrepUnits.map((v) => {
                   const pdi = pdiByVehicleId.get(v.id);
                   const unitExpenses = state.expenses.filter(
@@ -734,101 +901,149 @@ export function DeliveryGateView({
                       ].filter(Boolean).length
                     : 0;
                   const pct = Math.round((doneCount / 5) * 100);
+                  const isPrepOpen = effectiveExpandedPrepId === v.id;
 
                   return (
                     <div
                       key={v.id}
-                      className="rounded-2xl border border-slate-200 bg-slate-50/60 p-4 space-y-3"
+                      className="overflow-hidden rounded-2xl border border-slate-200 bg-slate-50/50"
                     >
-                      <div className="flex items-start justify-between gap-2">
-                        <div>
-                          <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        aria-expanded={isPrepOpen}
+                        onClick={() =>
+                          setExpandedPrepId(isPrepOpen ? "__none__" : v.id)
+                        }
+                        className="flex w-full items-center justify-between gap-3 p-4 text-left hover:bg-slate-100/60 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-slate-400/60"
+                      >
+                        <div className="min-w-0 space-y-1">
+                          <div className="flex flex-wrap items-center gap-2">
                             <span className="font-mono text-xs font-bold text-slate-900">
                               {v.stockCode}
                             </span>
-                            <span className="rounded-full border border-amber-300 bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-800">
-                              {doneCount} de 5 listos
+                            <span className="text-sm font-bold text-slate-900">
+                              {v.brand} {v.model} {v.version}
                             </span>
                           </div>
-                          <h3 className="mt-1 text-sm font-bold text-slate-900">
-                            {v.brand} {v.model} {v.version}
-                          </h3>
-                          <p className="font-mono text-[11px] text-slate-500">
-                            Serial {v.vin} · {v.location}
-                          </p>
+                          <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-500">
+                            <span
+                              className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold tabular-nums ${
+                                pdi?.approved
+                                  ? "border-emerald-300 bg-emerald-100 text-emerald-800"
+                                  : "border-amber-300 bg-amber-100 text-amber-800"
+                              }`}
+                            >
+                              Taller {doneCount}/5
+                            </span>
+                            <span className="tabular-nums">
+                              Gastos: {formatUsd(expensesSum)}
+                            </span>
+                            <span>{v.location}</span>
+                          </div>
                         </div>
 
-                        {canExpense && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setExpenseVehicleId(v.id);
-                              setExpKind("Preparación y taller");
-                              setExpCategory("Taller y preparación");
-                            }}
-                            className="inline-flex min-h-[40px] items-center gap-1 rounded-xl border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-800 hover:bg-slate-100"
-                          >
-                            <Plus className="h-3.5 w-3.5" />
-                            Cargar gasto
-                          </button>
-                        )}
-                      </div>
+                        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600">
+                          <ChevronDown
+                            className={`h-4 w-4 transition-transform duration-200 ${
+                              isPrepOpen ? "rotate-180" : ""
+                            }`}
+                          />
+                        </span>
+                      </button>
 
-                      <div className="h-2 w-full overflow-hidden rounded-full bg-slate-200">
-                        <div
-                          className="h-full bg-slate-900 transition-all duration-200"
-                          style={{ width: `${pct}%` }}
-                        />
-                      </div>
+                      {isPrepOpen && (
+                        <div className="border-t border-slate-200/80 bg-white p-4 space-y-3">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <p className="font-mono text-[11px] text-slate-500">
+                              Serial {v.vin} · {v.location}
+                            </p>
+                            {canExpense && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setExpenseVehicleId(v.id);
+                                  setExpKind("Preparación y taller");
+                                  setExpCategory("Taller y preparación");
+                                }}
+                                className="inline-flex min-h-[40px] items-center gap-1 rounded-xl border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-800 hover:bg-slate-100"
+                              >
+                                <Plus className="h-3.5 w-3.5" />
+                                Cargar gasto
+                              </button>
+                            )}
+                          </div>
 
-                      {pdi && (
-                        <div className="space-y-1.5">
-                          {WORKSHOP_ITEMS.map((item) => (
-                            <label
-                              key={item.key}
-                              className="flex min-h-[44px] cursor-pointer items-center gap-3 rounded-xl border border-slate-200 bg-white px-3 text-xs text-slate-800"
-                            >
-                              <input
-                                type="checkbox"
-                                disabled={!canWorkshop}
-                                checked={Boolean(pdi[item.key])}
-                                onChange={(e) =>
-                                  handleToggleWorkshop(
-                                    v.id,
-                                    item.key,
-                                    e.target.checked
-                                  )
-                                }
-                                className="h-5 w-5 shrink-0 rounded border-slate-300 accent-slate-900"
-                              />
-                              <span>{item.label}</span>
-                            </label>
-                          ))}
+                          <div className="h-2 w-full overflow-hidden rounded-full bg-slate-200">
+                            <div
+                              className="h-full bg-slate-900 transition-all duration-200"
+                              style={{ width: `${pct}%` }}
+                            />
+                          </div>
+
+                          {pdi && (
+                            <div className="grid gap-1.5 sm:grid-cols-2">
+                              {WORKSHOP_ITEMS.map((item) => (
+                                <label
+                                  key={item.key}
+                                  className="flex min-h-[44px] cursor-pointer items-center gap-3 rounded-xl border border-slate-200 bg-slate-50/50 px-3 text-xs text-slate-800"
+                                >
+                                  <input
+                                    type="checkbox"
+                                    disabled={!canWorkshop}
+                                    checked={Boolean(pdi[item.key])}
+                                    onChange={(e) =>
+                                      handleToggleWorkshop(
+                                        v.id,
+                                        item.key,
+                                        e.target.checked
+                                      )
+                                    }
+                                    className="h-5 w-5 shrink-0 rounded border-slate-300 accent-slate-900"
+                                  />
+                                  <span>{item.label}</span>
+                                </label>
+                              ))}
+                            </div>
+                          )}
+
+                          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2.5 text-xs text-slate-600 tabular-nums">
+                            <span>
+                              Gastos de taller:{" "}
+                              <strong className="font-bold text-slate-900">
+                                {formatUsd(expensesSum)}
+                              </strong>
+                            </span>
+                            {pdi && canWorkshop && !pdi.approved && (
+                              <div className="flex flex-col items-end gap-1">
+                                <button
+                                  type="button"
+                                  disabled={doneCount < 5}
+                                  onClick={() => handleApproveWorkshop(v.id)}
+                                  className="min-h-[40px] rounded-xl bg-slate-900 px-3.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-500"
+                                >
+                                  Aprobar revisión
+                                </button>
+                                {doneCount < 5 && (
+                                  <span className="text-[11px] font-medium text-amber-800">
+                                    {5 - doneCount === 1 ? "Falta" : "Faltan"}{" "}
+                                    {pluralize(
+                                      5 - doneCount,
+                                      "punto",
+                                      "puntos"
+                                    )}{" "}
+                                    por marcar para aprobar.
+                                  </span>
+                                )}
+                              </div>
+                            )}
+                            {pdi?.approved && (
+                              <span className="font-semibold text-emerald-700">
+                                Revisión aprobada
+                              </span>
+                            )}
+                          </div>
                         </div>
                       )}
-
-                      <div className="flex items-center justify-between border-t border-slate-200 pt-2.5 text-xs text-slate-600 tabular-nums">
-                        <span>
-                          Gastos de taller:{" "}
-                          <strong className="font-mono text-slate-900">
-                            {formatUsd(expensesSum)}
-                          </strong>
-                        </span>
-                        {pdi && canWorkshop && !pdi.approved && (
-                          <button
-                            type="button"
-                            onClick={() => handleApproveWorkshop(v.id)}
-                            className="min-h-[40px] rounded-xl bg-slate-900 px-3.5 text-xs font-semibold text-white hover:bg-slate-800"
-                          >
-                            Aprobar revisión
-                          </button>
-                        )}
-                        {pdi?.approved && (
-                          <span className="font-semibold text-emerald-700">
-                            Revisión aprobada
-                          </span>
-                        )}
-                      </div>
                     </div>
                   );
                 })}
@@ -899,7 +1114,7 @@ export function DeliveryGateView({
                         <span>
                           {veh ? `${veh.brand} ${veh.model}` : op.vehicleId}
                         </span>
-                        <span className="font-mono text-slate-500">
+                        <span className="tabular-nums text-slate-500">
                           {op.deliveredAt?.slice(0, 10) ?? "—"}
                         </span>
                       </div>
@@ -954,7 +1169,7 @@ export function DeliveryGateView({
                           <td className="px-4 py-3.5 text-slate-700">
                             {op.customerName} · {op.customerDoc}
                           </td>
-                          <td className="px-4 py-3.5 font-mono text-slate-600">
+                          <td className="px-4 py-3.5 tabular-nums text-slate-600">
                             {op.deliveredAt?.slice(0, 10) ?? "—"}
                           </td>
                           <td className="px-4 py-3.5 text-right">
@@ -1025,7 +1240,7 @@ export function DeliveryGateView({
                 required
                 value={expAmount}
                 onChange={(e) => setExpAmount(e.target.value)}
-                className="field-control min-h-[44px] w-full rounded-xl border border-slate-300 px-3 font-mono text-xs"
+                className="field-control min-h-[44px] w-full rounded-xl border border-slate-300 px-3 text-xs tabular-nums"
               />
             </label>
           </div>
@@ -1115,9 +1330,12 @@ export function DeliveryGateView({
                     <div className="font-bold text-slate-900">
                       {actaOperation.customerName}
                     </div>
-                    <div className="font-mono text-[11px] text-slate-500">
-                      Doc: {actaOperation.customerDoc} · Tel:{" "}
-                      {actaOperation.customerPhone}
+                    <div className="text-[11px] text-slate-500">
+                      Doc:{" "}
+                      <span className="font-mono">
+                        {actaOperation.customerDoc}
+                      </span>{" "}
+                      · Tel: {actaOperation.customerPhone}
                     </div>
                   </div>
                   <div>
@@ -1129,9 +1347,10 @@ export function DeliveryGateView({
                         ? `${veh.brand} ${veh.model} ${veh.version} ${veh.year}`
                         : actaOperation.vehicleId}
                     </div>
-                    <div className="font-mono text-[11px] text-slate-500">
-                      Serial: {veh?.vin ?? "—"} · Color: {veh?.color ?? "—"} ·
-                      Placa: {veh?.plate ?? "—"}
+                    <div className="text-[11px] text-slate-500">
+                      Serial: <span className="font-mono">{veh?.vin ?? "—"}</span>{" "}
+                      · Color: {veh?.color ?? "—"} · Placa:{" "}
+                      <span className="font-mono">{veh?.plate ?? "—"}</span>
                     </div>
                   </div>
                   <div>
@@ -1140,7 +1359,7 @@ export function DeliveryGateView({
                       {actaOperation.paymentMode} · Total{" "}
                       {formatUsd(actaOperation.finalPriceUsd)}
                     </div>
-                    <div className="font-mono text-[11px] text-slate-500">
+                    <div className="text-[11px] text-slate-500 tabular-nums">
                       Fecha de entrega:{" "}
                       {actaOperation.deliveredAt?.slice(0, 10) ?? "Hoy"}
                     </div>

@@ -4,6 +4,8 @@ import {
   calcMonthlyInstallment,
   calcVehicleFinancials,
   convertLocalToUsd,
+  formatLocal,
+  formatUsd,
   round2,
   toDecimal,
 } from "./money";
@@ -242,8 +244,8 @@ export function updateVehiclePriceService(
       "Actualización de precio base",
       "Vehículo",
       vehicle.stockCode,
-      `$${vehicle.listPriceUsd}`,
-      `$${cleanStr}`
+      formatUsd(vehicle.listPriceUsd),
+      formatUsd(cleanStr)
     );
 
     return {
@@ -298,7 +300,7 @@ export function addVehicleExpenseService(
       "Vehículo",
       vehicle.stockCode,
       vehicle.brand + " " + vehicle.model,
-      `${exp.description}: +$${cleanAmt}`
+      `${exp.description}: +${formatUsd(cleanAmt)}`
     );
 
     return {
@@ -538,7 +540,7 @@ export function requestDiscountApprovalService(
       "Descuento",
       reqId,
       `Tope ${prev.policy.maxDiscountPct}%`,
-      `Solicitado ${req.requestedPct}% en ${vehicle.stockCode}`
+      `Solicitado ${req.requestedPct}% en ${vehicle.brand} ${vehicle.model}`
     );
 
     return {
@@ -727,7 +729,7 @@ export function closeSaleOperationService(
       const givenDown = toDecimal(params.downPaymentUsd);
       if (givenDown.lt(minInitial)) {
         throw new Error(
-          `Inicial insuficiente: el mínimo autorizado es ${prev.policy.minDownPaymentPct}% ($${round2(minInitial)}).`
+          `Inicial insuficiente: el mínimo autorizado es ${prev.policy.minDownPaymentPct}% (${formatUsd(round2(minInitial))}).`
         );
       }
       requiredInitial = Decimal.min(finalPrice, givenDown);
@@ -939,7 +941,7 @@ export function verifyPaymentService(
       "Pago",
       pay.id,
       pay.status,
-      `${nextStatus} · $${pay.amountUsd} USD (tasa ${pay.exchangeRateApplied})`
+      `${nextStatus} · ${formatUsd(pay.amountUsd)} (tasa ${pay.exchangeRateApplied})`
     );
 
     return {
@@ -1019,6 +1021,10 @@ export function recordPaymentService(
       verifiedAt: isVerified ? now : null,
     };
 
+    const formattedOriginal =
+      input.currency === "LOCAL"
+        ? formatLocal(pay.amountOriginal, prev.policy.localCurrencyLabel)
+        : formatUsd(pay.amountOriginal);
     const audit = makeAudit(
       actor,
       "Pago",
@@ -1026,7 +1032,7 @@ export function recordPaymentService(
       "Pago",
       payId,
       "Nuevo abono",
-      `$${pay.amountUsd} USD (${pay.amountOriginal} ${input.currency} @ tasa ${pay.exchangeRateApplied})`
+      `${formatUsd(pay.amountUsd)} (${formattedOriginal} · tasa ${pay.exchangeRateApplied})`
     );
 
     return {
@@ -1104,6 +1110,7 @@ export function updatePdiChecklistService(
       merged.approvedAt = null;
     }
 
+    const veh = prev.vehicles.find((v) => v.id === vehicleId);
     const nextAudit =
       patch.approved === true
         ? [
@@ -1112,7 +1119,7 @@ export function updatePdiChecklistService(
               "Taller",
               "Revisión de taller aprobada",
               "Vehículo",
-              vehicleId,
+              veh?.stockCode ?? vehicleId,
               "En preparación",
               "5 de 5 listos y aprobados"
             ),
@@ -1204,7 +1211,11 @@ export function completeVehicleDeliveryService(
 
     const gate = evaluateDeliveryGate(op, prev.payments, pdi, legal);
     if (!gate.canDeliver) {
-      throw new Error(gate.blockers[0] ?? "Faltan compuertas por aprobar.");
+      throw new Error(
+        gate.blockers[0]
+          ? `Aún no se puede entregar este carro: ${gate.blockers[0]}`
+          : "Faltan requisitos por completar antes de entregar."
+      );
     }
 
     assertValidVehicleTransition(vehicle.status, "Entregado");

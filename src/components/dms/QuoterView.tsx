@@ -1,9 +1,10 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   CheckCircle2,
+  ChevronDown,
   Copy,
   Lock,
   Printer,
@@ -90,6 +91,8 @@ export function QuoterView({
   const [paymentRef, setPaymentRef] = useState("");
   const [discountReason, setDiscountReason] = useState("");
   const [copiedWa, setCopiedWa] = useState(false);
+  const [buyerOpen, setBuyerOpen] = useState(Boolean(preselectedLeadId));
+  const buyerFormRef = useRef<HTMLFormElement>(null);
 
   const activeLead = scopedLeads.find((l) => l.id === selectedLeadId) ?? null;
   const effectiveCustomerName =
@@ -253,6 +256,23 @@ export function QuoterView({
   const handleCloseSale = (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedVehicle) return;
+    if (!buyerOpen || !effectiveCustomerName.trim() || !effectiveCustomerPhone.trim()) {
+      setBuyerOpen(true);
+      if (buyerFormRef.current) {
+        const reduced =
+          typeof window !== "undefined" &&
+          window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+        buyerFormRef.current.scrollIntoView({
+          behavior: reduced ? "auto" : "smooth",
+          block: "center",
+        });
+      }
+      onNotify(
+        "Completa el nombre y WhatsApp del comprador para confirmar la venta.",
+        true
+      );
+      return;
+    }
     try {
       const opId = closeSaleOperationService(currentUser, {
         vehicleId: selectedVehicle.id,
@@ -315,13 +335,9 @@ export function QuoterView({
   };
 
   return (
-    <div className="grid gap-5 md:grid-cols-12 pb-20 md:pb-0">
-      {/* Controles de cotización */}
-      <form
-        id="quoter-sale-form"
-        onSubmit={handleCloseSale}
-        className="no-print md:col-span-6 lg:col-span-7 rounded-2xl border border-slate-200/80 bg-white p-4 sm:p-5 space-y-4"
-      >
+    <div className="grid gap-4 md:grid-cols-12 md:grid-rows-[auto_1fr] md:items-start pb-24 md:pb-0">
+      {/* Bloque 1: Controles de vehículo, plazo e inicial */}
+      <section className="no-print md:col-span-6 lg:col-span-7 md:col-start-1 md:row-start-1 rounded-2xl border border-slate-200/80 bg-white p-4 sm:p-5 space-y-4">
         <div>
           <h1 className="font-display text-lg font-bold text-slate-900">
             Cotizador y simulador de cuotas en vivo
@@ -362,7 +378,7 @@ export function QuoterView({
                 Vehículo actualmente apartado
               </div>
               <div className="mt-0.5 text-[11px] text-slate-700">
-                Reservado por <strong>{selectedVehicle.reservedByName}</strong>{" "}
+                Apartado por <strong>{selectedVehicle.reservedByName}</strong>{" "}
                 hasta{" "}
                 {selectedVehicle.reservedUntil?.slice(0, 16).replace("T", " ")}.{" "}
                 {isReservedByAnother
@@ -383,7 +399,7 @@ export function QuoterView({
                   key={mode}
                   type="button"
                   onClick={() => setPaymentMode(mode)}
-                  className={`min-h-[40px] rounded-lg text-xs font-semibold transition-colors ${
+                  className={`min-h-[40px] rounded-lg text-xs font-semibold transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-slate-400/60 ${
                     paymentMode === mode
                       ? "bg-white text-slate-900 shadow-2xs"
                       : "text-slate-600"
@@ -406,7 +422,7 @@ export function QuoterView({
               max="25"
               value={discountPct}
               onChange={(e) => setDiscountPct(e.target.value)}
-              className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-300 px-3 font-mono text-xs font-bold tabular-nums"
+              className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-300 px-3 text-xs font-bold tabular-nums"
             />
           </label>
         </div>
@@ -424,7 +440,7 @@ export function QuoterView({
                     key={m}
                     type="button"
                     onClick={() => setMonths(m)}
-                    className={`min-h-[44px] rounded-xl border text-xs font-bold tabular-nums transition-colors ${
+                    className={`min-h-[44px] rounded-xl border text-xs font-bold tabular-nums transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-slate-400/60 ${
                       months === m
                         ? "border-slate-900 bg-slate-900 text-white"
                         : "border-slate-200 bg-white text-slate-700 hover:bg-slate-100"
@@ -442,7 +458,7 @@ export function QuoterView({
                   Inicial ({calc.downPct}% del total · mínimo{" "}
                   {state.policy.minDownPaymentPct}%)
                 </span>
-                <span className="font-mono font-bold text-slate-900 tabular-nums">
+                <span className="font-bold text-slate-900 tabular-nums">
                   {formatUsd(calc.downUsd)}
                 </span>
               </div>
@@ -473,11 +489,11 @@ export function QuoterView({
                       : Number(calc.downUsd).toFixed(0)
                   }
                   onChange={(e) => setDownPaymentOverride(e.target.value)}
-                  className="min-h-[44px] rounded-xl border border-slate-300 bg-white px-3 font-mono text-xs font-bold tabular-nums"
+                  className="min-h-[44px] rounded-xl border border-slate-300 bg-white px-3 text-xs font-bold tabular-nums"
                 />
                 <div className="rounded-xl bg-white border border-slate-200 px-3 py-2 text-[11px] text-slate-600 tabular-nums">
                   Saldo a financiar:{" "}
-                  <strong className="font-mono text-slate-900">
+                  <strong className="text-slate-900 tabular-nums">
                     {formatUsd(calc.financedUsd)}
                   </strong>
                 </div>
@@ -514,136 +530,14 @@ export function QuoterView({
             </div>
           </div>
         )}
+      </section>
 
-        {/* Datos del Comprador */}
-        <div className="border-t border-slate-200 pt-4 space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="text-xs font-bold uppercase tracking-wide text-slate-500">
-              Datos del comprador y primer pago
-            </h2>
-            <select
-              aria-label="Cargar datos de un cliente guardado"
-              value={selectedLeadId}
-              onChange={(e) => setSelectedLeadId(e.target.value)}
-              className="min-h-[40px] rounded-xl border border-slate-200 bg-slate-50 px-3 text-[11px] font-semibold text-slate-700"
-            >
-              <option value="">-- Cliente nuevo o sin ficha --</option>
-              {scopedLeads
-                .filter((l) => l.stage !== "Perdido")
-                .map((l) => (
-                  <option key={l.id} value={l.id}>
-                    {l.customerName} ({l.phone})
-                  </option>
-                ))}
-            </select>
-          </div>
-
-          <div className="grid grid-cols-1 gap-3 xl:grid-cols-3">
-            <label className="text-xs">
-              <span className="font-semibold text-slate-700">Comprador *</span>
-              <input
-                required
-                value={effectiveCustomerName}
-                onChange={(e) => setCustomerName(e.target.value)}
-                className="field-control mt-1 min-h-[44px] w-full rounded-xl border border-slate-300 px-3 text-xs"
-              />
-            </label>
-            <label className="text-xs">
-              <span className="font-semibold text-slate-700">Cédula / RIF</span>
-              <input
-                value={customerDoc}
-                onChange={(e) => setCustomerDoc(e.target.value)}
-                placeholder="V-18.500.210"
-                className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-300 px-3 font-mono text-xs"
-              />
-            </label>
-            <label className="text-xs">
-              <span className="font-semibold text-slate-700">WhatsApp *</span>
-              <input
-                required
-                value={effectiveCustomerPhone}
-                onChange={(e) => setCustomerPhone(e.target.value)}
-                placeholder="+58 414-..."
-                className="field-control mt-1 min-h-[44px] w-full rounded-xl border border-slate-300 px-3 text-xs"
-              />
-            </label>
-          </div>
-
-          <div className="grid grid-cols-1 gap-3 xl:grid-cols-3">
-            <label className="text-xs">
-              <span className="font-semibold text-slate-700">
-                Moneda de pago
-              </span>
-              <select
-                value={paymentCurrency}
-                onChange={(e) =>
-                  setPaymentCurrency(e.target.value as "USD" | "LOCAL")
-                }
-                className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-300 bg-white px-2.5 text-xs font-semibold"
-              >
-                <option value="USD">Dólares (USD)</option>
-                <option value="LOCAL">
-                  {state.policy.localCurrencyLabel} (Tasa{" "}
-                  {state.policy.exchangeRateLocalPerUsd})
-                </option>
-              </select>
-            </label>
-            <label className="text-xs">
-              <span className="font-semibold text-slate-700">Forma de pago</span>
-              <input
-                value={paymentMethod}
-                onChange={(e) => setPaymentMethod(e.target.value)}
-                className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-300 px-3 text-xs"
-              />
-            </label>
-            <label className="text-xs">
-              <span className="font-semibold text-slate-700">
-                Referencia del pago
-              </span>
-              <input
-                value={paymentRef}
-                onChange={(e) => setPaymentRef(e.target.value)}
-                placeholder="TRF-00123"
-                className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-300 px-3 font-mono text-xs"
-              />
-            </label>
-          </div>
-        </div>
-
-        {/* Acciones en Tablet y PC: 1 botón primario + 1 secundario */}
-        <div className="hidden md:flex flex-wrap items-center gap-2.5 pt-2">
-          <button
-            type="submit"
-            disabled={
-              !selectedVehicle ||
-              isReservedByAnother ||
-              discountBlocked ||
-              calc.downBelowMin
-            }
-            className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-slate-900 px-5 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-40"
-          >
-            <CheckCircle2 className="h-4 w-4" />
-            <span>Confirmar venta</span>
-          </button>
-
-          <button
-            type="button"
-            disabled={!selectedVehicle || isAlreadyReserved || discountBlocked}
-            onClick={handleReserve}
-            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-4 text-xs font-semibold text-slate-800 hover:bg-slate-100 disabled:opacity-40"
-          >
-            <Timer className="h-4 w-4" />
-            <span>Apartar ({state.policy.reservationHours}h)</span>
-          </button>
-        </div>
-      </form>
-
-      {/* Resumen Visual Listo para Mostrar al Cliente */}
-      <aside className="md:col-span-6 lg:col-span-5 space-y-4">
+      {/* Bloque 2: Tarjeta de Resumen / Propuesta (inmediatamente debajo en móvil, columna derecha pegajosa en PC) */}
+      <aside className="md:col-span-6 lg:col-span-5 md:col-start-7 lg:col-start-8 md:row-start-1 md:row-span-2 md:sticky md:top-20 space-y-4">
         {selectedVehicle && (
-          <div className="rounded-2xl border border-slate-200/80 bg-white p-5 space-y-4">
-            <div className="flex items-start justify-between border-b border-slate-100 pb-3">
-              <div>
+          <div className="rounded-2xl border border-slate-200/80 bg-white p-4 sm:p-5 space-y-4">
+            <div className="flex items-start justify-between gap-2 border-b border-slate-100 pb-3">
+              <div className="min-w-0">
                 <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
                   Propuesta · {state.dealershipName}
                 </div>
@@ -652,10 +546,11 @@ export function QuoterView({
                   {selectedVehicle.year})
                 </h2>
                 <p className="text-xs text-slate-500">
-                  {selectedVehicle.version} · Serial {selectedVehicle.vin}
+                  {selectedVehicle.version} · Serial{" "}
+                  <span className="font-mono">{selectedVehicle.vin}</span>
                 </p>
               </div>
-              <span className="rounded-lg bg-slate-100 px-2 py-1 font-mono text-[11px] font-bold text-slate-800">
+              <span className="shrink-0 rounded-lg bg-slate-100 px-2 py-1 font-mono text-[11px] font-bold text-slate-800">
                 {selectedVehicle.stockCode}
               </span>
             </div>
@@ -672,7 +567,7 @@ export function QuoterView({
                       / mes
                     </span>
                   </div>
-                  <div className="mt-1 font-mono text-xs tabular-nums text-slate-300">
+                  <div className="mt-1 text-xs tabular-nums text-slate-300">
                     {formatLocal(
                       usdToLocal(
                         calc.monthlyQuotaUsd,
@@ -691,7 +586,7 @@ export function QuoterView({
                   <div className="mt-1 font-display text-3xl font-bold tabular-nums text-white">
                     {formatUsd(calc.finalPriceUsd)}
                   </div>
-                  <div className="mt-1 font-mono text-xs tabular-nums text-slate-300">
+                  <div className="mt-1 text-xs tabular-nums text-slate-300">
                     {formatLocal(
                       usdToLocal(
                         calc.finalPriceUsd,
@@ -707,34 +602,34 @@ export function QuoterView({
             <dl className="space-y-2 text-xs">
               <div className="flex justify-between">
                 <dt className="text-slate-500">Precio base del vehículo</dt>
-                <dd className="font-mono font-semibold tabular-nums">
+                <dd className="font-semibold tabular-nums">
                   {formatUsd(calc.basePrice)}
                 </dd>
               </div>
               {Number(calc.discountUsd) > 0 && (
                 <div className="flex justify-between text-emerald-700">
                   <dt>Descuento ({discountPct}%)</dt>
-                  <dd className="font-mono font-semibold tabular-nums">
+                  <dd className="font-semibold tabular-nums">
                     -{formatUsd(calc.discountUsd)}
                   </dd>
                 </div>
               )}
               <div className="flex justify-between">
                 <dt className="text-slate-500">Gastos de gestión y trámites</dt>
-                <dd className="font-mono font-semibold tabular-nums">
+                <dd className="font-semibold tabular-nums">
                   +{formatUsd(calc.adminFeeUsd)}
                 </dd>
               </div>
               <div className="flex justify-between border-t border-slate-200 pt-2 font-bold text-slate-900">
                 <dt>Total operación</dt>
-                <dd className="font-mono tabular-nums">
+                <dd className="tabular-nums">
                   {formatUsd(calc.finalPriceUsd)}
                 </dd>
               </div>
               {paymentMode === "Financiado" && (
                 <div className="flex justify-between text-slate-700">
                   <dt>Inicial acordada hoy</dt>
-                  <dd className="font-mono font-bold tabular-nums">
+                  <dd className="font-bold tabular-nums">
                     {formatUsd(calc.downUsd)}
                   </dd>
                 </div>
@@ -746,7 +641,7 @@ export function QuoterView({
                 type="button"
                 disabled={discountBlocked}
                 onClick={() => void handleCopyWhatsApp()}
-                className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-xl border border-emerald-300 bg-emerald-50 px-3 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 disabled:opacity-40"
+                className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-xl border border-emerald-300 bg-emerald-50 px-3 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 disabled:opacity-40 focus:outline-none focus-visible:ring-2 focus-visible:ring-slate-400/60"
               >
                 <Copy className="h-4 w-4" />
                 <span>
@@ -758,7 +653,7 @@ export function QuoterView({
                 type="button"
                 disabled={discountBlocked}
                 onClick={() => window.print()}
-                className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-white px-4 text-xs font-semibold text-slate-800 hover:bg-slate-100 disabled:opacity-40"
+                className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-white px-4 text-xs font-semibold text-slate-800 hover:bg-slate-100 disabled:opacity-40 focus:outline-none focus-visible:ring-2 focus-visible:ring-slate-400/60"
               >
                 <Printer className="h-4 w-4" />
                 <span>Imprimir</span>
@@ -800,28 +695,188 @@ export function QuoterView({
         )}
       </aside>
 
-      {/* Barra fija inferior en Celular (<768px) sobre la navegación */}
+      {/* Bloque 3: Sección colapsable de datos del comprador y primer pago */}
+      <form
+        id="quoter-sale-form"
+        ref={buyerFormRef}
+        noValidate
+        onSubmit={handleCloseSale}
+        className="no-print md:col-span-6 lg:col-span-7 md:col-start-1 md:row-start-2 rounded-2xl border border-slate-200/80 bg-white overflow-hidden"
+      >
+        <button
+          type="button"
+          aria-expanded={buyerOpen}
+          onClick={() => setBuyerOpen((prev) => !prev)}
+          className="flex min-h-[56px] w-full items-center justify-between gap-3 px-4 sm:px-5 py-3.5 text-left hover:bg-slate-50/70 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-slate-400/60"
+        >
+          <div className="min-w-0">
+            <div className="text-xs sm:text-sm font-bold text-slate-900">
+              ¿El cliente va a apartar o comprar hoy?
+            </div>
+            <div className="text-[11px] text-slate-500">
+              Completa sus datos y primer pago
+              {effectiveCustomerName ? ` · ${effectiveCustomerName}` : ""}
+            </div>
+          </div>
+          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 text-slate-600">
+            <ChevronDown
+              className={`h-4 w-4 transition-transform duration-200 ${
+                buyerOpen ? "rotate-180" : ""
+              }`}
+            />
+          </span>
+        </button>
+
+        {buyerOpen && (
+          <div className="border-t border-slate-100 p-4 sm:p-5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[11px] font-bold uppercase tracking-wide text-slate-500">
+                Datos del comprador y primer pago
+              </span>
+              <select
+                aria-label="Cargar datos de un cliente guardado"
+                value={selectedLeadId}
+                onChange={(e) => setSelectedLeadId(e.target.value)}
+                className="min-h-[40px] w-full sm:w-auto rounded-xl border border-slate-200 bg-slate-50 px-3 text-[11px] font-semibold text-slate-700"
+              >
+                <option value="">-- Cliente nuevo o sin ficha --</option>
+                {scopedLeads
+                  .filter((l) => l.stage !== "Perdido")
+                  .map((l) => (
+                    <option key={l.id} value={l.id}>
+                      {l.customerName} ({l.phone})
+                    </option>
+                  ))}
+              </select>
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 xl:grid-cols-3">
+              <label className="text-xs">
+                <span className="font-semibold text-slate-700">Comprador *</span>
+                <input
+                  required
+                  value={effectiveCustomerName}
+                  onChange={(e) => setCustomerName(e.target.value)}
+                  className="field-control mt-1 min-h-[44px] w-full rounded-xl border border-slate-300 px-3 text-xs"
+                />
+              </label>
+              <label className="text-xs">
+                <span className="font-semibold text-slate-700">
+                  Cédula / RIF
+                </span>
+                <input
+                  value={customerDoc}
+                  onChange={(e) => setCustomerDoc(e.target.value)}
+                  placeholder="V-18.500.210"
+                  className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-300 px-3 font-mono text-xs"
+                />
+              </label>
+              <label className="text-xs">
+                <span className="font-semibold text-slate-700">WhatsApp *</span>
+                <input
+                  required
+                  value={effectiveCustomerPhone}
+                  onChange={(e) => setCustomerPhone(e.target.value)}
+                  placeholder="+58 414-..."
+                  className="field-control mt-1 min-h-[44px] w-full rounded-xl border border-slate-300 px-3 text-xs"
+                />
+              </label>
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 xl:grid-cols-3">
+              <label className="text-xs">
+                <span className="font-semibold text-slate-700">
+                  Moneda de pago
+                </span>
+                <select
+                  value={paymentCurrency}
+                  onChange={(e) =>
+                    setPaymentCurrency(e.target.value as "USD" | "LOCAL")
+                  }
+                  className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-300 bg-white px-2.5 text-xs font-semibold"
+                >
+                  <option value="USD">Dólares (USD)</option>
+                  <option value="LOCAL">
+                    {state.policy.localCurrencyLabel} (Tasa{" "}
+                    {state.policy.exchangeRateLocalPerUsd})
+                  </option>
+                </select>
+              </label>
+              <label className="text-xs">
+                <span className="font-semibold text-slate-700">
+                  Forma de pago
+                </span>
+                <input
+                  value={paymentMethod}
+                  onChange={(e) => setPaymentMethod(e.target.value)}
+                  className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-300 px-3 text-xs"
+                />
+              </label>
+              <label className="text-xs">
+                <span className="font-semibold text-slate-700">
+                  Referencia del pago
+                </span>
+                <input
+                  value={paymentRef}
+                  onChange={(e) => setPaymentRef(e.target.value)}
+                  placeholder="TRF-00123"
+                  className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-300 px-3 font-mono text-xs"
+                />
+              </label>
+            </div>
+          </div>
+        )}
+
+        {/* Acciones en Tablet y PC: 1 botón primario + 1 secundario */}
+        <div className="hidden md:flex flex-wrap items-center gap-2.5 border-t border-slate-100 px-4 sm:px-5 py-3.5 bg-slate-50/50">
+          <button
+            type="submit"
+            disabled={
+              !selectedVehicle ||
+              isReservedByAnother ||
+              discountBlocked ||
+              calc.downBelowMin
+            }
+            className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-slate-900 px-5 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-40 focus:outline-none focus-visible:ring-2 focus-visible:ring-slate-400/60"
+          >
+            <CheckCircle2 className="h-4 w-4" />
+            <span>Confirmar venta</span>
+          </button>
+
+          <button
+            type="button"
+            disabled={!selectedVehicle || isAlreadyReserved || discountBlocked}
+            onClick={handleReserve}
+            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-4 text-xs font-semibold text-slate-800 hover:bg-slate-100 disabled:opacity-40 focus:outline-none focus-visible:ring-2 focus-visible:ring-slate-400/60"
+          >
+            <Timer className="h-4 w-4" />
+            <span>Apartar ({state.policy.reservationHours}h)</span>
+          </button>
+        </div>
+      </form>
+
+      {/* Barra fija inferior en Celular (<768px) sobre la navegación (h-16) */}
       {selectedVehicle && (
-        <div className="no-print fixed bottom-[68px] inset-x-0 z-20 border-t border-slate-200 bg-white/95 px-4 py-2.5 backdrop-blur md:hidden">
+        <div className="no-print fixed bottom-16 inset-x-0 z-20 border-t border-slate-200 bg-white/95 px-3 py-2 backdrop-blur md:hidden">
           <div className="flex items-center justify-between gap-2">
             <div className="min-w-0">
-              <div className="text-[10px] text-slate-500">
+              <div className="text-[10px] leading-tight text-slate-500">
                 {paymentMode === "Financiado"
                   ? `Cuota (${months}m)`
                   : "Total contado"}
               </div>
-              <div className="font-mono text-sm font-bold text-slate-900 tabular-nums">
+              <div className="text-sm font-bold text-slate-900 tabular-nums">
                 {paymentMode === "Financiado"
                   ? `${formatUsd(calc.monthlyQuotaUsd)}/m`
                   : formatUsd(calc.finalPriceUsd)}
               </div>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex shrink-0 items-center gap-2">
               <button
                 type="button"
                 disabled={isAlreadyReserved || discountBlocked}
                 onClick={handleReserve}
-                className="min-h-[44px] rounded-xl border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-800 disabled:opacity-40"
+                className="min-h-[44px] rounded-xl border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-800 disabled:opacity-40 focus:outline-none focus-visible:ring-2 focus-visible:ring-slate-400/60"
               >
                 Apartar
               </button>
@@ -831,7 +886,7 @@ export function QuoterView({
                 disabled={
                   isReservedByAnother || discountBlocked || calc.downBelowMin
                 }
-                className="min-h-[44px] rounded-xl bg-slate-900 px-4 text-xs font-semibold text-white disabled:opacity-40"
+                className="min-h-[44px] rounded-xl bg-slate-900 px-3.5 text-xs font-semibold text-white disabled:opacity-40 focus:outline-none focus-visible:ring-2 focus-visible:ring-slate-400/60"
               >
                 Confirmar venta
               </button>

@@ -11,6 +11,7 @@ import {
   Send,
   Users,
 } from "lucide-react";
+import { HorizontalScrollStrip } from "@/components/HorizontalScrollStrip";
 import { ListPaginationBar } from "@/components/ListPaginationBar";
 import { NativeDialog } from "@/components/NativeDialog";
 import { SlideOverDrawer } from "@/components/SlideOverDrawer";
@@ -53,6 +54,16 @@ interface CrmViewProps {
 const LISTA_PAGE_LIMIT = 20;
 const BOARD_COL_LIMIT = 10;
 
+const STAGE_SHORT_LABEL: Record<LeadStage, string> = {
+  "Nuevo interesado": "Nuevos",
+  Contactado: "Contactados",
+  "Visita / Prueba de manejo": "Visita",
+  Cotizado: "Cotizados",
+  Reservado: "Apartados",
+  "Cerrado Ganado": "Cerrados",
+  Perdido: "Perdidos",
+};
+
 export function CrmView({
   state,
   currentUser,
@@ -60,8 +71,11 @@ export function CrmView({
   onGoToQuoter,
   onNotify,
 }: CrmViewProps) {
-  const [viewMode, setViewMode] = useState<"lista" | "tablero">(
-    initialPreset?.crmView ?? "tablero"
+  const [viewMode, setViewMode] = useState<"auto" | "tablero" | "lista">(
+    initialPreset?.crmView ?? "auto"
+  );
+  const [mobileBoardStage, setMobileBoardStage] = useState<LeadStage | "Todas">(
+    "Todas"
   );
   const [rapido, setRapido] = useState<"hoy" | "sin_respuesta" | "todos">(
     initialPreset?.crmQuick ?? "todos"
@@ -262,66 +276,82 @@ export function CrmView({
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            {currentUser.role !== "sales" && (
-              <select
-                aria-label="Filtrar por vendedor"
-                value={advisorFilter}
-                onChange={(e) => {
-                  setAdvisorFilter(e.target.value);
-                  resetPaging();
-                }}
-                className="min-h-[44px] rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-semibold text-slate-700"
-              >
-                <option value="Todos">Todos los vendedores</option>
-                {ADVISORS.map((adv) => (
-                  <option key={adv.id} value={adv.id}>
-                    {adv.name}
-                  </option>
-                ))}
-              </select>
-            )}
-
-            <div className="inline-flex rounded-xl border border-slate-200 bg-slate-100 p-1">
+          <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:flex-wrap sm:items-center">
+            <div className="flex w-full rounded-xl border border-slate-200 bg-slate-100 p-1 sm:inline-flex sm:w-auto">
               <button
                 type="button"
                 onClick={() => setViewMode("tablero")}
-                className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-lg px-3 text-xs font-semibold transition-colors ${
+                className={`inline-flex min-h-[38px] flex-[1.55] sm:flex-none items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 sm:px-3 text-xs font-semibold transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-slate-400/60 ${
                   viewMode === "tablero"
                     ? "bg-white text-slate-900 shadow-2xs"
-                    : "text-slate-600"
+                    : viewMode === "auto"
+                      ? "text-slate-600 md:bg-white md:text-slate-900 md:shadow-2xs"
+                      : "text-slate-600"
                 }`}
               >
-                <LayoutGrid className="h-3.5 w-3.5" />
+                <LayoutGrid className="h-3.5 w-3.5 shrink-0" />
                 <span>Tablero de ventas</span>
               </button>
               <button
                 type="button"
                 onClick={() => setViewMode("lista")}
-                className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-lg px-3 text-xs font-semibold transition-colors ${
+                className={`inline-flex min-h-[38px] flex-1 sm:flex-none items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 sm:px-3 text-xs font-semibold transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-slate-400/60 ${
                   viewMode === "lista"
                     ? "bg-white text-slate-900 shadow-2xs"
-                    : "text-slate-600"
+                    : viewMode === "auto"
+                      ? "bg-white text-slate-900 shadow-2xs md:bg-transparent md:text-slate-600 md:shadow-none"
+                      : "text-slate-600"
                 }`}
               >
-                <List className="h-3.5 w-3.5" />
+                <List className="h-3.5 w-3.5 shrink-0" />
                 <span>Lista</span>
               </button>
             </div>
 
-            <button
-              type="button"
-              onClick={() => setCreateOpen(true)}
-              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-slate-900 px-4 text-xs font-semibold text-white hover:bg-slate-800 transition-colors"
-            >
-              <Plus className="h-4 w-4" />
-              <span>Nuevo cliente</span>
-            </button>
+            <div className="flex w-full items-center gap-2 sm:w-auto">
+              {currentUser.role !== "sales" && (
+                <select
+                  aria-label="Filtrar por vendedor"
+                  value={advisorFilter}
+                  onChange={(e) => {
+                    setAdvisorFilter(e.target.value);
+                    resetPaging();
+                  }}
+                  className="min-h-[44px] min-w-0 flex-1 sm:flex-none rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-semibold text-slate-700"
+                >
+                  <option value="Todos">Todos los vendedores</option>
+                  {ADVISORS.map((adv) => (
+                    <option key={adv.id} value={adv.id}>
+                      {adv.name}
+                    </option>
+                  ))}
+                </select>
+              )}
+
+              <button
+                type="button"
+                onClick={() => setCreateOpen(true)}
+                className={`inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-xl bg-slate-900 px-4 text-xs font-semibold text-white hover:bg-slate-800 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-slate-400/60 ${
+                  currentUser.role === "sales" ? "w-full sm:w-auto" : ""
+                }`}
+              >
+                <Plus className="h-4 w-4" />
+                <span>Nuevo cliente</span>
+              </button>
+            </div>
           </div>
         </div>
 
-        {/* Barra de búsqueda y filtros rápidos para Vista Lista */}
-        {viewMode === "lista" && (
+        {/* Barra de búsqueda y filtros rápidos para Vista Lista (en móvil 'auto' muestra Lista por defecto) */}
+        <div
+          className={
+            viewMode === "lista"
+              ? "block"
+              : viewMode === "auto"
+                ? "block md:hidden"
+                : "hidden"
+          }
+        >
           <div className="flex flex-col gap-2.5 lg:flex-row lg:items-center lg:justify-between">
             <div className="relative flex-1 lg:max-w-sm">
               <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
@@ -338,7 +368,7 @@ export function CrmView({
               />
             </div>
 
-            <div className="flex flex-wrap items-center gap-1.5">
+            <HorizontalScrollStrip className="flex items-center gap-1.5 overflow-x-auto pr-8 pb-0.5 md:flex-wrap md:overflow-visible md:pr-0">
               {(
                 [
                   { id: "hoy", label: "Para atender hoy" },
@@ -353,7 +383,7 @@ export function CrmView({
                     setRapido(pill.id);
                     resetPaging();
                   }}
-                  className={`min-h-[38px] rounded-xl px-3 text-xs font-semibold transition-colors ${
+                  className={`min-h-[38px] shrink-0 whitespace-nowrap rounded-xl px-3 text-xs font-semibold transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-slate-400/60 ${
                     rapido === pill.id
                       ? "bg-slate-900 text-white"
                       : "bg-slate-100 text-slate-700 hover:bg-slate-200"
@@ -362,12 +392,50 @@ export function CrmView({
                   {pill.label}
                 </button>
               ))}
-            </div>
+            </HorizontalScrollStrip>
           </div>
-        )}
+        </div>
 
-        {viewMode === "tablero" ? (
-          <div className="flex flex-col gap-3 md:flex-row md:overflow-x-auto pb-2">
+        {/* Vista Tablero de ventas (visible siempre en >=768px si es auto o tablero, y en móvil si elige Tablero) */}
+        <div
+          className={
+            viewMode === "tablero"
+              ? "block space-y-3"
+              : viewMode === "auto"
+                ? "hidden md:block space-y-3"
+                : "hidden"
+          }
+        >
+          {/* Pastillas horizontales de etapa en móvil cuando el usuario abre Tablero */}
+          <HorizontalScrollStrip className="flex items-center gap-1.5 overflow-x-auto pr-8 pb-1 md:hidden">
+            <button
+              type="button"
+              onClick={() => setMobileBoardStage("Todas")}
+              className={`min-h-[38px] shrink-0 whitespace-nowrap rounded-xl px-3 text-xs font-semibold transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-slate-400/60 ${
+                mobileBoardStage === "Todas"
+                  ? "bg-slate-900 text-white"
+                  : "bg-slate-100 text-slate-700"
+              }`}
+            >
+              Todas
+            </button>
+            {LEAD_STAGES.map((st) => (
+              <button
+                key={st}
+                type="button"
+                onClick={() => setMobileBoardStage(st)}
+                className={`min-h-[38px] shrink-0 whitespace-nowrap rounded-xl px-3 text-xs font-semibold transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-slate-400/60 ${
+                  mobileBoardStage === st
+                    ? "bg-slate-900 text-white"
+                    : "bg-slate-100 text-slate-700"
+                }`}
+              >
+                {STAGE_SHORT_LABEL[st]} ({tableroPorEtapa[st].totalRegistros})
+              </button>
+            ))}
+          </HorizontalScrollStrip>
+
+          <div className="flex flex-col gap-3 md:flex-row md:overflow-x-auto subtle-scrollbar pb-3">
             {LEAD_STAGES.map((stage) => {
               const colQuery = tableroPorEtapa[stage];
               const colLeads = colQuery.elementos;
@@ -377,11 +445,15 @@ export function CrmView({
               );
               const isClosed30d =
                 stage === "Cerrado Ganado" || stage === "Perdido";
+              const hiddenOnMobile =
+                mobileBoardStage !== "Todas" && mobileBoardStage !== stage;
 
               return (
                 <div
                   key={stage}
-                  className={`w-full md:w-64 shrink-0 rounded-2xl border p-3 space-y-2.5 ${LEAD_STAGE_CARD_STYLE[stage]}`}
+                  className={`${
+                    hiddenOnMobile ? "hidden md:block" : "block"
+                  } w-full md:w-[304px] shrink-0 rounded-2xl border p-3 space-y-2.5 ${LEAD_STAGE_CARD_STYLE[stage]}`}
                 >
                   <div className="flex items-center justify-between gap-2 text-xs font-bold text-slate-900">
                     <div>
@@ -392,7 +464,7 @@ export function CrmView({
                         </div>
                       )}
                     </div>
-                    <span className="rounded-full bg-white px-2 py-0.5 text-[10px] font-bold">
+                    <span className="rounded-full bg-white px-2 py-0.5 text-[10px] font-bold tabular-nums">
                       {colQuery.totalRegistros}
                     </span>
                   </div>
@@ -463,7 +535,7 @@ export function CrmView({
                                     e.target.value as LeadStage
                                   )
                                 }
-                                className="min-h-[40px] w-full rounded-lg border border-slate-200 bg-slate-50 px-2 text-[11px] font-semibold text-slate-800"
+                                className="min-h-[40px] min-w-0 flex-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 text-[11px] font-semibold text-slate-800"
                               >
                                 {LEAD_STAGES.map((st) => (
                                   <option key={st} value={st}>
@@ -506,7 +578,19 @@ export function CrmView({
               );
             })}
           </div>
-        ) : desktopLista.totalRegistros === 0 ? (
+        </div>
+
+        {/* Vista Lista (visible siempre en <768px si es auto, o en ambas pantallas si elige Lista) */}
+        <div
+          className={
+            viewMode === "lista"
+              ? "block space-y-4"
+              : viewMode === "auto"
+                ? "block md:hidden space-y-4"
+                : "hidden"
+          }
+        >
+          {desktopLista.totalRegistros === 0 ? (
           <div className="rounded-2xl border border-dashed border-slate-200 bg-slate-50/70 p-8 text-center space-y-3">
             <Users className="mx-auto h-7 w-7 text-slate-400" />
             <div className="text-sm font-semibold text-slate-800">
@@ -719,6 +803,7 @@ export function CrmView({
             />
           </>
         )}
+        </div>
       </section>
 
       {/* Panel lateral derecho / Hoja inferior: Ficha del cliente */}
@@ -862,7 +947,7 @@ export function CrmView({
                     <span>
                       {item.channel} · {item.actorName}
                     </span>
-                    <span className="font-mono">
+                    <span className="tabular-nums">
                       {item.createdAt.slice(0, 16).replace("T", " ")}
                     </span>
                   </div>

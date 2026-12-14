@@ -3,6 +3,7 @@
 import { useMemo, useRef, useState } from "react";
 import { History, Search, ShieldCheck } from "lucide-react";
 import { ListPaginationBar } from "@/components/ListPaginationBar";
+import { formatAuditEntityRef, pluralize } from "@/lib/dms/format";
 import {
   consultarHistorialCambios,
   type RangoHistorial,
@@ -194,8 +195,12 @@ export function AuditView({ state }: AuditViewProps) {
             Solo lectura: cada movimiento queda guardado con fecha, hora y
             responsable.
           </span>
-          <span className="font-mono font-semibold text-slate-800 tabular-nums">
-            {desktopPage.totalRegistros} movimientos encontrados
+          <span className="font-semibold text-slate-800 tabular-nums">
+            {pluralize(
+              desktopPage.totalRegistros,
+              "movimiento encontrado",
+              "movimientos encontrados"
+            )}
           </span>
         </div>
       </div>
@@ -218,41 +223,46 @@ export function AuditView({ state }: AuditViewProps) {
         <>
           {/* Celular (<768px): Tarjetas limpias */}
           <div className="grid grid-cols-1 gap-3 md:hidden">
-            {mobileBatch.elementos.map((ev) => (
-              <article
-                key={ev.id}
-                className="min-w-0 rounded-2xl border border-slate-200 bg-white p-4 space-y-2 text-xs"
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <span
-                    className={`rounded-full border px-2.5 py-0.5 text-[10px] font-semibold ${
-                      AUDIT_CATEGORY_BADGE[ev.category] ??
-                      "border-slate-300 bg-slate-100 text-slate-700"
-                    }`}
-                  >
-                    {ev.category}
-                  </span>
-                  <span className="font-mono text-[11px] text-slate-500 tabular-nums">
-                    {ev.createdAt.slice(0, 10)} · {ev.createdAt.slice(11, 16)}
-                  </span>
-                </div>
+            {mobileBatch.elementos.map((ev) => {
+              const ref = formatAuditEntityRef(ev, state);
+              return (
+                <article
+                  key={ev.id}
+                  className="min-w-0 rounded-2xl border border-slate-200 bg-white p-4 space-y-2 text-xs"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <span
+                      className={`rounded-full border px-2.5 py-0.5 text-[10px] font-semibold ${
+                        AUDIT_CATEGORY_BADGE[ev.category] ??
+                        "border-slate-300 bg-slate-100 text-slate-700"
+                      }`}
+                    >
+                      {ev.category}
+                    </span>
+                    <span className="text-[11px] text-slate-500 tabular-nums">
+                      {ev.createdAt.slice(0, 10)} ·{" "}
+                      {ev.createdAt.slice(11, 16)}
+                    </span>
+                  </div>
 
-                <div className="font-bold text-slate-900">{ev.action}</div>
+                  <div className="font-bold text-slate-900">{ev.action}</div>
 
-                <div className="text-[11px] text-slate-600">
-                  {ev.actorName} ({ROLE_LABEL[ev.actorRole]}) ·{" "}
-                  <span className="font-mono font-semibold">{ev.entityId}</span>
-                </div>
+                  <div className="text-[11px] text-slate-600">
+                    {ev.actorName} ({ROLE_LABEL[ev.actorRole]}) ·{" "}
+                    <strong className="text-slate-800">{ref.primary}</strong>
+                    {ref.secondary ? ` (${ref.secondary})` : ""}
+                  </div>
 
-                <div className="rounded-xl bg-slate-50 px-3 py-2 text-[11px]">
-                  <span className="text-slate-500">{ev.previousValue}</span>
-                  <span className="mx-1.5 text-slate-400">→</span>
-                  <span className="font-semibold text-slate-900">
-                    {ev.newValue}
-                  </span>
-                </div>
-              </article>
-            ))}
+                  <div className="rounded-xl bg-slate-50 px-3 py-2 text-[11px]">
+                    <span className="text-slate-500">{ev.previousValue}</span>
+                    <span className="mx-1.5 text-slate-400">→</span>
+                    <span className="font-semibold text-slate-900">
+                      {ev.newValue}
+                    </span>
+                  </div>
+                </article>
+              );
+            })}
           </div>
 
           {/* Tablet / PC (>=768px): 25 movimientos por página */}
@@ -272,52 +282,59 @@ export function AuditView({ state }: AuditViewProps) {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-xs">
-                {desktopPage.elementos.map((ev) => (
-                  <tr key={ev.id} className="hover:bg-slate-50/70">
-                    <td className="px-4 py-3.5 font-mono text-[11px] text-slate-600 tabular-nums">
-                      <div>{ev.createdAt.slice(0, 10)}</div>
-                      <div className="text-slate-400">
-                        {ev.createdAt.slice(11, 16)}
-                      </div>
-                    </td>
-                    <td className="px-4 py-3.5">
-                      <span
-                        className={`inline-flex rounded-full border px-2.5 py-0.5 text-[10px] font-semibold ${
-                          AUDIT_CATEGORY_BADGE[ev.category] ??
-                          "border-slate-300 bg-slate-100 text-slate-700"
-                        }`}
-                      >
-                        {ev.category}
-                      </span>
-                    </td>
-                    <td className="px-4 py-3.5">
-                      <div className="font-semibold text-slate-900">
-                        {ev.actorName}
-                      </div>
-                      <div className="text-[11px] text-slate-500">
-                        {ROLE_LABEL[ev.actorRole]}
-                      </div>
-                    </td>
-                    <td className="px-4 py-3.5 font-medium text-slate-900">
-                      {ev.action}
-                    </td>
-                    <td className="px-4 py-3.5">
-                      <div className="text-[11px] text-slate-500">
-                        {ev.entityType}
-                      </div>
-                      <div className="font-mono font-semibold text-slate-800">
-                        {ev.entityId}
-                      </div>
-                    </td>
-                    <td className="px-4 py-3.5">
-                      <span className="text-slate-500">{ev.previousValue}</span>
-                      <span className="mx-1.5 text-slate-400">→</span>
-                      <span className="font-semibold text-slate-900">
-                        {ev.newValue}
-                      </span>
-                    </td>
-                  </tr>
-                ))}
+                {desktopPage.elementos.map((ev) => {
+                  const ref = formatAuditEntityRef(ev, state);
+                  return (
+                    <tr key={ev.id} className="hover:bg-slate-50/70">
+                      <td className="px-4 py-3.5 text-[11px] text-slate-600 tabular-nums whitespace-nowrap">
+                        <div>{ev.createdAt.slice(0, 10)}</div>
+                        <div className="text-slate-400">
+                          {ev.createdAt.slice(11, 16)}
+                        </div>
+                      </td>
+                      <td className="px-4 py-3.5">
+                        <span
+                          className={`inline-flex rounded-full border px-2.5 py-0.5 text-[10px] font-semibold ${
+                            AUDIT_CATEGORY_BADGE[ev.category] ??
+                            "border-slate-300 bg-slate-100 text-slate-700"
+                          }`}
+                        >
+                          {ev.category}
+                        </span>
+                      </td>
+                      <td className="px-4 py-3.5">
+                        <div className="font-semibold text-slate-900">
+                          {ev.actorName}
+                        </div>
+                        <div className="text-[11px] text-slate-500">
+                          {ROLE_LABEL[ev.actorRole]}
+                        </div>
+                      </td>
+                      <td className="px-4 py-3.5 font-medium text-slate-900">
+                        {ev.action}
+                      </td>
+                      <td className="px-4 py-3.5">
+                        <div className="font-semibold text-slate-900">
+                          {ref.primary}
+                        </div>
+                        {ref.secondary && (
+                          <div className="text-[11px] text-slate-500">
+                            {ref.secondary}
+                          </div>
+                        )}
+                      </td>
+                      <td className="px-4 py-3.5">
+                        <span className="text-slate-500">
+                          {ev.previousValue}
+                        </span>
+                        <span className="mx-1.5 text-slate-400">→</span>
+                        <span className="font-semibold text-slate-900">
+                          {ev.newValue}
+                        </span>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
