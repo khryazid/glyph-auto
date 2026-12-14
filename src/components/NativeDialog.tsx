@@ -1,0 +1,96 @@
+"use client";
+
+import { useEffect, useId, useRef } from "react";
+import { X } from "lucide-react";
+
+interface NativeDialogProps {
+  open: boolean;
+  onClose: () => void;
+  title: string;
+  subtitle?: string;
+  maxWidthClass?: string;
+  children: React.ReactNode;
+}
+
+export function NativeDialog({
+  open,
+  onClose,
+  title,
+  subtitle,
+  maxWidthClass = "max-w-2xl",
+  children,
+}: NativeDialogProps) {
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  const titleId = useId();
+  const pressedOutsideRef = useRef(false);
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+
+    if (open && !dialog.open) {
+      dialog.returnValue = "";
+      dialog.showModal();
+    } else if (!open && dialog.open) {
+      dialog.close();
+    }
+  }, [open]);
+
+  const isOutsideDialog = (e: React.PointerEvent<HTMLDialogElement>, dialog: HTMLDialogElement) => {
+    const r = dialog.getBoundingClientRect();
+    return (
+      e.clientX < r.left ||
+      e.clientX > r.right ||
+      e.clientY < r.top ||
+      e.clientY > r.bottom
+    );
+  };
+
+  return (
+    <dialog
+      ref={dialogRef}
+      aria-labelledby={titleId}
+      onCancel={(e) => {
+        e.preventDefault();
+        onClose();
+      }}
+      onClose={() => {
+        const dialog = dialogRef.current;
+        if (dialog) dialog.returnValue = "";
+        if (open) onClose();
+      }}
+      onPointerDown={(e) => {
+        const dialog = dialogRef.current;
+        if (dialog) pressedOutsideRef.current = isOutsideDialog(e, dialog);
+      }}
+      onPointerUp={(e) => {
+        const dialog = dialogRef.current;
+        if (dialog && pressedOutsideRef.current && isOutsideDialog(e, dialog)) {
+          pressedOutsideRef.current = false;
+          onClose();
+        }
+      }}
+      className={`auto-dialog m-auto w-[calc(100vw-1.5rem)] ${maxWidthClass} max-h-[88dvh] overflow-y-auto rounded-2xl border border-zinc-200 bg-white p-0 text-zinc-900 shadow-2xl`}
+    >
+      <div className="sticky top-0 z-10 flex items-start justify-between gap-4 border-b border-zinc-200 bg-white/95 px-5 py-4 backdrop-blur">
+        <div>
+          <h2 id={titleId} className="text-base font-bold tracking-tight text-zinc-900">
+            {title}
+          </h2>
+          {subtitle && (
+            <p className="mt-0.5 text-xs text-zinc-500">{subtitle}</p>
+          )}
+        </div>
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Cerrar ventana"
+          className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-zinc-200 bg-zinc-50 text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900 transition-colors"
+        >
+          <X className="h-4 w-4" />
+        </button>
+      </div>
+      <div className="p-5">{children}</div>
+    </dialog>
+  );
+}

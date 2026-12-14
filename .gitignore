@@ -1,0 +1,21 @@
+# Dependencias
+/node_modules
+/.pnp
+.pnp.*
+.yarn/*
+
+# Next.js y build
+/.next/
+/out/
+/build
+next-env.d.ts
+*.tsbuildinfo
+
+# Entorno local (nunca subir secretos reales)
+.env
+.env.*
+!.env.example
+
+# Varios
+.DS_Store
+*.log
