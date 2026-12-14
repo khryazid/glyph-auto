@@ -15,8 +15,8 @@ npm run dev
 ```
 
 Abre `http://localhost:3005` o personaliza la demo al instante por URL:
-- `http://localhost:3005/?modo=autos&cliente=Toyotachira`
-- `http://localhost:3005/?modo=motos&cliente=Motos%20Toro%20La%20Concordia`
+- `http://localhost:3005/?modo=autos&cliente=AutoMotors%20Los%20Andes`
+- `http://localhost:3005/?modo=motos&cliente=MotoAndes%20Express`
 
 ## Conexión a Supabase en Producción (al cerrar cliente real)
 

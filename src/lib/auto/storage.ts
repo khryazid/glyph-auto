@@ -2,7 +2,7 @@ import { z } from "zod";
 import { createAutoSeed } from "./seeds";
 import type { AutoWorkspaceState } from "./types";
 
-const STORAGE_KEY = "glyph_auto_workspace_v1";
+const STORAGE_KEY = "glyph_auto_workspace_v2";
 
 const SERVER_SEED: AutoWorkspaceState = createAutoSeed();
 

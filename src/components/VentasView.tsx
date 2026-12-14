@@ -507,7 +507,7 @@ export function VentasView({
                         required
                         value={tradeInDesc}
                         onChange={(e) => setTradeInDesc(e.target.value)}
-                        placeholder="Ej: Toyota Yaris 2019 Automático"
+                        placeholder="Ej: Sedán Compacto 2019 Automático"
                         className="field-control mt-1 w-full rounded-xl border border-zinc-300 bg-white px-3 py-2 text-xs"
                       />
                     </label>

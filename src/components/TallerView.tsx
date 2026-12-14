@@ -635,7 +635,7 @@ export function TallerView({ state, activeMode }: TallerViewProps) {
                   required
                   value={oVehicleLabel}
                   onChange={(e) => setOVehicleLabel(e.target.value)}
-                  placeholder="Toyota Yaris 2020"
+                  placeholder="Ej: Sedán Compacto 2020"
                   className="field-control mt-1 w-full rounded-xl border border-zinc-300 px-3 py-2 text-xs"
                 />
               </label>
@@ -777,7 +777,7 @@ export function TallerView({ state, activeMode }: TallerViewProps) {
               required
               value={pModel}
               onChange={(e) => setPModel(e.target.value)}
-              placeholder={activeMode === "autos" ? "Toyota Fortuner" : "Toro TR-150"}
+              placeholder={activeMode === "autos" ? "Ej: SUV 4x4" : "Ej: Trail 150"}
               className="field-control mt-1 w-full rounded-xl border border-zinc-300 px-3 py-2 text-xs"
             />
           </label>

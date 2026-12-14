@@ -38,7 +38,7 @@ export function ConfigView({ state, demoMode, onModeChange }: ConfigViewProps) {
   );
 
   // Generador de link personalizado
-  const [prospectName, setProspectName] = useState("Toyotáchira");
+  const [prospectName, setProspectName] = useState("AutoMotors Los Andes");
   const [prospectMode, setProspectMode] = useState<DealerMode>("autos");
   const [copied, setCopied] = useState(false);
 
@@ -264,7 +264,7 @@ export function ConfigView({ state, demoMode, onModeChange }: ConfigViewProps) {
               <input
                 value={prospectName}
                 onChange={(e) => setProspectName(e.target.value)}
-                placeholder="Motos Toro La Concordia"
+                placeholder="MotoAndes Express"
                 className="mt-1 w-full rounded-xl border border-zinc-300 px-2.5 py-2 text-xs"
               />
             </label>

@@ -736,7 +736,7 @@ export function PatioView({ state, activeMode, onGoToSale }: PatioViewProps) {
               required
               value={newBrand}
               onChange={(e) => setNewBrand(e.target.value)}
-              placeholder={newMode === "autos" ? "Toyota" : "Toro"}
+              placeholder={newMode === "autos" ? "Ej: Andina" : "Ej: Sierra"}
               className="field-control mt-1 w-full rounded-xl border border-zinc-300 px-3 py-2 text-xs"
             />
           </label>
@@ -747,7 +747,7 @@ export function PatioView({ state, activeMode, onGoToSale }: PatioViewProps) {
               required
               value={newModel}
               onChange={(e) => setNewModel(e.target.value)}
-              placeholder={newMode === "autos" ? "Hilux 4x4" : "TR-150 León"}
+              placeholder={newMode === "autos" ? "Ej: Pickup 4x4" : "Ej: Trail 150"}
               className="field-control mt-1 w-full rounded-xl border border-zinc-300 px-3 py-2 text-xs"
             />
           </label>

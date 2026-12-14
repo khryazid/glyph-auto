@@ -42,7 +42,7 @@ export function GlyphAutoWorkspace({ demoMode }: GlyphAutoWorkspaceProps) {
     modeOverride ?? urlMode ?? state.config.defaultMode;
 
   const dealerDisplayName =
-    clienteParam && state.config.name === "Concesionario San Cristóbal"
+    clienteParam && state.config.name === "AutoMotors Los Andes"
       ? clienteParam
       : state.config.name;
 
