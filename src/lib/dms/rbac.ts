@@ -107,7 +107,7 @@ export function projectVehicleForRole(
   if (!canSeeFinancials) {
     const safeExpenses =
       role === "pdi"
-        ? vehicleExpenses.filter((e) => e.kind === "Alistamiento PDI")
+        ? vehicleExpenses.filter((e) => e.kind === "Preparación y taller")
         : [];
     const { acquisitionCostUsd: _hidden, ...rest } = vehicle;
     void _hidden;

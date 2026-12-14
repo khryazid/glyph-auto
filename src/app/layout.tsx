@@ -25,11 +25,11 @@ const jetbrainsMono = JetBrains_Mono({
 
 export const metadata: Metadata = {
   title: {
-    default: "Glyph Auto — Sistema DMS + CRM para Concesionarios",
+    default: "Glyph Auto — Gestión para Concesionarios",
     template: "%s | Glyph Auto",
   },
   description:
-    "Sistema administrativo integral para concesionarios de vehículos con RBAC de 6 roles, inventario por VIN, CRM, cotizador blindado y compuerta de entrega cero errores.",
+    "Sistema administrativo integral para concesionarios de vehículos: inventario por serial, seguimiento de clientes, cotizador en vivo y entrega controlada.",
 };
 
 export default function RootLayout({
@@ -45,7 +45,7 @@ export default function RootLayout({
       <head>
         <meta name="color-scheme" content="light" />
       </head>
-      <body className="min-h-screen bg-[#fafafa] text-[#18181b] selection:bg-[#ff8400]/20 selection:text-[#18181b]">
+      <body className="min-h-screen bg-slate-50 text-slate-900 selection:bg-blue-900/15 selection:text-slate-900">
         {children}
       </body>
     </html>

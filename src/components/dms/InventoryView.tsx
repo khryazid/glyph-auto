@@ -4,10 +4,13 @@ import { useMemo, useState } from "react";
 import {
   AlertTriangle,
   ArrowRight,
+  Car,
   Lock,
   Plus,
   Search,
 } from "lucide-react";
+import { NativeDialog } from "@/components/NativeDialog";
+import { SlideOverDrawer } from "@/components/SlideOverDrawer";
 import { formatLocal, formatUsd, usdToLocal } from "@/lib/dms/money";
 import {
   canAddVehicleExpense,
@@ -25,6 +28,7 @@ import {
   transitionVehicleStatusService,
   updateVehiclePriceService,
 } from "@/lib/dms/service";
+import { VEHICLE_STATUS_BADGE } from "@/lib/dms/statusStyles";
 import {
   VEHICLE_STATUS_ORDER,
   type BodyType,
@@ -35,7 +39,6 @@ import {
   type VehicleCondition,
   type VehicleStatus,
 } from "@/lib/dms/types";
-import { NativeDialog } from "@/components/NativeDialog";
 import { VehicleIllustration } from "./VehicleIllustration";
 
 interface InventoryViewProps {
@@ -45,34 +48,25 @@ interface InventoryViewProps {
   onNotify: (msg: string, isErr?: boolean) => void;
 }
 
-const STATUS_BADGE: Record<VehicleStatus, string> = {
-  "En Tránsito": "bg-zinc-100 text-zinc-700 border-zinc-300",
-  "En Alistamiento (PDI)": "bg-amber-100 text-amber-800 border-amber-300",
-  Disponible: "bg-emerald-100 text-emerald-800 border-emerald-300",
-  Reservado: "bg-sky-100 text-sky-800 border-sky-300",
-  "Vendido (En Trámite)": "bg-orange-100 text-orange-800 border-orange-300",
-  Entregado: "bg-zinc-200 text-zinc-700 border-zinc-300",
-};
-
 export function InventoryView({
   state,
   currentUser,
   onGoToQuoter,
   onNotify,
 }: InventoryViewProps) {
-  const [statusFilter, setStatusFilter] = useState<VehicleStatus | "Todos">("Todos");
+  const [statusFilter, setStatusFilter] = useState<VehicleStatus | "Todos">(
+    "Todos"
+  );
   const [bodyFilter, setBodyFilter] = useState<BodyType | "Todas">("Todas");
   const [search, setSearch] = useState("");
   const [selectedId, setSelectedId] = useState<string | null>(null);
 
-  // Modal Precio / Gasto
   const [priceDraft, setPriceDraft] = useState("");
-  const [expKind, setExpKind] = useState<ExpenseKind>("Alistamiento PDI");
+  const [expKind, setExpKind] = useState<ExpenseKind>("Preparación y taller");
   const [expDesc, setExpDesc] = useState("");
   const [expAmount, setExpAmount] = useState("");
   const [expKey, setExpKey] = useState(0);
 
-  // Modal Alta de Vehículo
   const [createOpen, setCreateOpen] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
   const [nBrand, setNBrand] = useState("");
@@ -85,9 +79,9 @@ export function InventoryView({
   const [nPlate, setNPlate] = useState("");
   const [nCond, setNCond] = useState<VehicleCondition>("Nuevo");
   const [nKm, setNKm] = useState("0");
-  const [nLocation, setNLocation] = useState("Patio Recepción");
-  const [nStatus, setNStatus] = useState<"En Tránsito" | "En Alistamiento (PDI)">(
-    "En Alistamiento (PDI)"
+  const [nLocation, setNLocation] = useState("Patio de recepción");
+  const [nStatus, setNStatus] = useState<"En Tránsito" | "En preparación">(
+    "En preparación"
   );
   const [nAcqCost, setNAcqCost] = useState("");
   const [nListPrice, setNListPrice] = useState("");
@@ -96,7 +90,12 @@ export function InventoryView({
   const projected = useMemo(
     () =>
       state.vehicles.map((v) =>
-        projectVehicleForRole(v, state.expenses, currentUser.role, state.referenceNowIso)
+        projectVehicleForRole(
+          v,
+          state.expenses,
+          currentUser.role,
+          state.referenceNowIso
+        )
       ),
     [state.vehicles, state.expenses, currentUser.role, state.referenceNowIso]
   );
@@ -104,8 +103,10 @@ export function InventoryView({
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return projected.filter((item) => {
-      if (statusFilter !== "Todos" && item.vehicle.status !== statusFilter) return false;
-      if (bodyFilter !== "Todas" && item.vehicle.bodyType !== bodyFilter) return false;
+      if (statusFilter !== "Todos" && item.vehicle.status !== statusFilter)
+        return false;
+      if (bodyFilter !== "Todas" && item.vehicle.bodyType !== bodyFilter)
+        return false;
       if (!q) return true;
       return `${item.vehicle.stockCode} ${item.vehicle.brand} ${item.vehicle.model} ${item.vehicle.vin} ${item.vehicle.plate}`
         .toLowerCase()
@@ -118,10 +119,18 @@ export function InventoryView({
     [projected, selectedId]
   );
 
+  const showCosts = canViewFinancialCosts(currentUser.role);
+
   const openDetail = (item: RoleProjectedVehicle) => {
     setSelectedId(item.vehicle.id);
     setPriceDraft(item.vehicle.listPriceUsd);
-    setExpKind(currentUser.role === "pdi" ? "Alistamiento PDI" : "Alistamiento PDI");
+    setExpKind("Preparación y taller");
+  };
+
+  const resetFilters = () => {
+    setStatusFilter("Todos");
+    setBodyFilter("Todas");
+    setSearch("");
   };
 
   const handleTransition = (vehicleId: string, nextStatus: VehicleStatus) => {
@@ -129,7 +138,10 @@ export function InventoryView({
       transitionVehicleStatusService(currentUser, vehicleId, nextStatus);
       onNotify(`Estado actualizado a "${nextStatus}".`);
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : "Transición bloqueada", true);
+      onNotify(
+        err instanceof Error ? err.message : "No se pudo cambiar el estado.",
+        true
+      );
     }
   };
 
@@ -138,9 +150,12 @@ export function InventoryView({
     if (!selectedItem) return;
     try {
       updateVehiclePriceService(currentUser, selectedItem.vehicle.id, priceDraft);
-      onNotify("Precio base actualizado y registrado en Auditoría.");
+      onNotify("Precio de venta actualizado.");
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : "Error al actualizar precio", true);
+      onNotify(
+        err instanceof Error ? err.message : "Error al actualizar precio.",
+        true
+      );
     }
   };
 
@@ -158,9 +173,12 @@ export function InventoryView({
       setExpDesc("");
       setExpAmount("");
       setExpKey((prev) => prev + 1);
-      onNotify("Gasto sumado al vehículo y auditado.");
+      onNotify("Gasto sumado al vehículo.");
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : "Error al registrar gasto", true);
+      onNotify(
+        err instanceof Error ? err.message : "Error al registrar gasto.",
+        true
+      );
     }
   };
 
@@ -181,7 +199,7 @@ export function InventoryView({
         mileageKm: Number(nKm) || 0,
         location: nLocation,
         initialStatus: nStatus,
-        acquisitionCostUsd: canViewFinancialCosts(currentUser.role) ? nAcqCost : "0",
+        acquisitionCostUsd: showCosts ? nAcqCost : "0",
         listPriceUsd: nListPrice,
         notes: nNotes,
       });
@@ -196,25 +214,28 @@ export function InventoryView({
       setNNotes("");
       setCreateOpen(false);
       setSelectedId(created.id);
-      onNotify(`Vehículo ${created.stockCode} registrado con VIN único ${created.vin}.`);
+      onNotify(
+        `Vehículo ${created.stockCode} registrado con serial ${created.vin}.`
+      );
     } catch (err) {
-      const msg = err instanceof Error ? err.message : "Error al registrar unidad.";
+      const msg =
+        err instanceof Error ? err.message : "No se pudo guardar el vehículo.";
       setCreateError(msg);
     }
   };
 
   return (
-    <div className="space-y-5">
-      <section className="rounded-2xl border border-zinc-200 bg-white p-5 shadow-xs space-y-4">
-        <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+    <div className="space-y-5 min-w-0">
+      <section className="min-w-0 rounded-2xl border border-slate-200/80 bg-white p-4 sm:p-5 space-y-4">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
-            <h1 className="font-display text-lg font-bold text-zinc-900">
-              Inventario 360° por VIN / Chasis ({filtered.length} de {projected.length})
+            <h1 className="font-display text-lg font-bold text-slate-900">
+              Inventario de vehículos ({filtered.length} de {projected.length})
             </h1>
-            <p className="text-xs text-zinc-500">
-              {canViewFinancialCosts(currentUser.role)
-                ? "Vista gerencial completa: incluye costo de adquisición, gastos reales y margen proyectado."
-                : "Vista comercial/operativa blindada: costos de adquisición y márgenes ocultos por seguridad RBAC."}
+            <p className="text-xs text-slate-500">
+              {showCosts
+                ? "Control por serial de carrocería (VIN) con costos reales y ganancia esperada."
+                : "Consulta disponibilidad, serial de carrocería (VIN) y precios al público."}
             </p>
           </div>
 
@@ -225,36 +246,36 @@ export function InventoryView({
                 setCreateError(null);
                 setCreateOpen(true);
               }}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-[#ff8400] px-4 py-2 text-xs font-bold text-zinc-950 hover:bg-[#e97800]"
+              className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-slate-900 px-4 text-xs font-semibold text-white hover:bg-slate-800 transition-colors"
             >
               <Plus className="h-4 w-4" />
-              <span>Alta de Vehículo (VIN Único)</span>
+              <span>Agregar vehículo</span>
             </button>
           )}
         </div>
 
-        {/* Filtros */}
+        {/* Buscador y filtros en una sola línea en PC */}
         <div className="flex flex-col gap-2.5 lg:flex-row lg:items-center lg:justify-between">
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="relative min-w-56 flex-1 sm:flex-none">
-              <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-zinc-400" />
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+            <div className="relative flex-1 sm:w-64 sm:flex-none">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
               <input
                 type="search"
-                aria-label="Buscar por VIN, marca, modelo o placa"
+                aria-label="Buscar por serial de carrocería, marca, modelo o placa"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Buscar VIN, marca, modelo o código..."
-                className="w-full rounded-xl border border-zinc-200 bg-[#fafafa] py-2 pl-9 pr-3 text-xs"
+                placeholder="Buscar serial (VIN), marca, modelo..."
+                className="min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 pl-9 pr-3 text-xs focus:border-slate-900 focus:bg-white focus:outline-none"
               />
             </div>
 
             <select
-              aria-label="Filtrar por carrocería"
+              aria-label="Filtrar por tipo"
               value={bodyFilter}
               onChange={(e) => setBodyFilter(e.target.value as BodyType | "Todas")}
-              className="rounded-xl border border-zinc-200 bg-[#fafafa] px-3 py-2 text-xs font-semibold"
+              className="min-h-[44px] rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-semibold text-slate-700"
             >
-              <option value="Todas">Todas las carrocerías</option>
+              <option value="Todas">Todos los tipos</option>
               <option value="SUV">SUV</option>
               <option value="Sedán">Sedán</option>
               <option value="Pickup">Pickup</option>
@@ -262,16 +283,16 @@ export function InventoryView({
             </select>
           </div>
 
-          <div className="flex flex-wrap gap-1">
+          <div className="flex w-full min-w-0 items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5 lg:w-auto">
             {(["Todos", ...VEHICLE_STATUS_ORDER] as const).map((st) => (
               <button
                 key={st}
                 type="button"
                 onClick={() => setStatusFilter(st)}
-                className={`rounded-xl px-2.5 py-1.5 text-[11px] font-semibold transition-colors ${
+                className={`min-h-[38px] shrink-0 whitespace-nowrap rounded-xl px-3 text-xs font-semibold transition-colors ${
                   statusFilter === st
-                    ? "bg-[#18181b] text-white"
-                    : "bg-[#f4f3ef] text-zinc-700 hover:bg-zinc-200/70"
+                    ? "bg-slate-900 text-white"
+                    : "bg-slate-100 text-slate-700 hover:bg-slate-200"
                 }`}
               >
                 {st}
@@ -280,194 +301,346 @@ export function InventoryView({
           </div>
         </div>
 
-        {/* Tabla responsiva de Inventario */}
-        <div
-          tabIndex={0}
-          role="region"
-          aria-labelledby="inventory-table-caption"
-          className="table-wrapper rounded-xl border border-zinc-200"
-        >
-          <table>
-            <caption id="inventory-table-caption" className="sr-only">
-              Inventario de vehículos por VIN y estado operativo
-            </caption>
-            <thead>
-              <tr className="border-b border-zinc-200 text-left text-[11px] font-semibold uppercase tracking-wide text-zinc-500">
-                <th className="px-3 py-3">Vehículo / Carrocería</th>
-                <th className="px-3 py-3">VIN / Ubicación</th>
-                <th className="px-3 py-3 text-right">Días Patio</th>
-                <th className="px-3 py-3 text-right">Precio Lista</th>
-                {canViewFinancialCosts(currentUser.role) && (
-                  <th className="px-3 py-3 text-right">Costo Real / Margen</th>
-                )}
-                <th className="px-3 py-3">Estado</th>
-                <th className="px-3 py-3 text-right">Acciones</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-zinc-100 text-xs">
+        {/* Estado vacío amigable */}
+        {filtered.length === 0 ? (
+          <div className="rounded-2xl border border-dashed border-slate-200 bg-slate-50/70 p-8 text-center space-y-3">
+            <Car className="mx-auto h-7 w-7 text-slate-400" />
+            <div className="text-sm font-semibold text-slate-800">
+              No encontramos vehículos con esos filtros
+            </div>
+            <p className="text-xs text-slate-500">
+              Prueba limpiando la búsqueda o seleccionando otro estado.
+            </p>
+            <button
+              type="button"
+              onClick={resetFilters}
+              className="inline-flex min-h-[44px] items-center justify-center rounded-xl border border-slate-300 bg-white px-4 text-xs font-semibold text-slate-800 hover:bg-slate-100"
+            >
+              Limpiar filtros
+            </button>
+          </div>
+        ) : (
+          <>
+            {/* CELULAR (<768px): Tarjetas apiladas con 3-4 datos clave y 1 acción principal */}
+            <div className="grid grid-cols-1 gap-3 md:hidden">
               {filtered.map((item) => {
                 const { vehicle: v, financials, patioAgeDays, agingAlert } = item;
                 return (
-                  <tr key={v.id} className="hover:bg-zinc-50/80 transition-colors">
-                    <th className="px-3 py-3 text-left font-normal">
-                      <div className="flex items-center gap-3">
+                  <article
+                    key={v.id}
+                    className="min-w-0 overflow-hidden rounded-2xl border border-slate-200 bg-white p-4 space-y-3"
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div className="flex min-w-0 flex-1 items-center gap-3">
                         <VehicleIllustration
                           bodyType={v.bodyType}
-                          className="h-9 w-16 shrink-0"
+                          className="h-10 w-16 shrink-0"
                         />
-                        <div>
-                          <div className="flex items-center gap-1.5 flex-wrap">
-                            <span className="rounded bg-[#f4f3ef] px-1.5 py-0.5 font-mono text-[10px] font-bold text-zinc-700">
-                              {v.stockCode}
-                            </span>
-                            <span className="font-bold text-zinc-900">
-                              {v.brand} {v.model} ({v.year})
-                            </span>
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate text-sm font-bold text-slate-900">
+                            {v.brand} {v.model} ({v.year})
                           </div>
-                          <div className="mt-0.5 text-[11px] text-zinc-500">
-                            {v.version} · {v.condition} · {v.color}
+                          <div className="truncate font-mono text-[11px] text-slate-500">
+                            {v.stockCode} · {v.vin}
                           </div>
                         </div>
                       </div>
-                    </th>
-
-                    <td data-label="VIN / Ubicación" className="px-3 py-3">
-                      <div className="font-mono text-[11px] font-semibold text-zinc-900">
-                        {v.vin}
-                      </div>
-                      <div className="text-[11px] text-zinc-500">
-                        {v.location} · Placa {v.plate}
-                      </div>
-                    </td>
-
-                    <td data-label="Días Patio" className="px-3 py-3 text-right">
-                      {patioAgeDays > 0 ? (
-                        <span
-                          className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-mono text-[11px] font-bold tabular-nums ${
-                            agingAlert === "red"
-                              ? "bg-red-100 text-red-800"
-                              : agingAlert === "yellow"
-                                ? "bg-amber-100 text-amber-800"
-                                : "bg-zinc-100 text-zinc-700"
-                          }`}
-                        >
-                          {agingAlert !== "none" && <AlertTriangle className="h-3 w-3" />}
-                          {patioAgeDays}d
-                        </span>
-                      ) : (
-                        <span className="text-zinc-400">—</span>
-                      )}
-                    </td>
-
-                    <td data-label="Precio Lista" className="px-3 py-3 text-right">
-                      <div className="font-mono font-bold tabular-nums text-zinc-900">
-                        {formatUsd(v.listPriceUsd)}
-                      </div>
-                      <div className="font-mono text-[10px] tabular-nums text-zinc-500">
-                        {formatLocal(
-                          usdToLocal(v.listPriceUsd, state.policy.exchangeRateLocalPerUsd),
-                          state.policy.localCurrencyLabel
-                        )}
-                      </div>
-                    </td>
-
-                    {canViewFinancialCosts(currentUser.role) && (
-                      <td data-label="Costo Real / Margen" className="px-3 py-3 text-right">
-                        {financials ? (
-                          <>
-                            <div className="font-mono font-semibold tabular-nums text-zinc-800">
-                              {formatUsd(financials.totalRealCostUsd)}
-                            </div>
-                            <div
-                              className={`font-mono text-[11px] font-bold tabular-nums ${
-                                Number(financials.projectedProfitUsd) >= 0
-                                  ? "text-emerald-700"
-                                  : "text-red-600"
-                              }`}
-                            >
-                              Margen {formatUsd(financials.projectedProfitUsd)} ({financials.marginPct}%)
-                            </div>
-                          </>
-                        ) : null}
-                      </td>
-                    )}
-
-                    <td data-label="Estado" className="px-3 py-3">
                       <span
-                        className={`inline-flex rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${STATUS_BADGE[v.status]}`}
+                        className={`shrink-0 rounded-full border px-2.5 py-0.5 text-[10px] font-semibold ${VEHICLE_STATUS_BADGE[v.status]}`}
                       >
                         {v.status}
                       </span>
-                      {v.status === "Reservado" && v.reservedByName && (
-                        <div className="mt-0.5 text-[10px] text-sky-800">
-                          Por {v.reservedByName}
-                        </div>
-                      )}
-                    </td>
+                    </div>
 
-                    <td data-label="Acciones" className="px-3 py-3 text-right">
-                      <div className="inline-flex flex-wrap justify-end gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => openDetail(item)}
-                          className="rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-zinc-800 hover:bg-zinc-100"
-                        >
-                          Ficha 360°
-                        </button>
-                        {v.status === "Disponible" && canUseQuoter(currentUser.role) && (
+                    <div className="flex items-baseline justify-between border-t border-slate-100 pt-2.5">
+                      <div>
+                        <div className="font-display text-lg font-bold tabular-nums text-slate-900">
+                          {formatUsd(v.listPriceUsd)}
+                        </div>
+                        <div className="font-mono text-[11px] tabular-nums text-slate-500">
+                          {formatLocal(
+                            usdToLocal(
+                              v.listPriceUsd,
+                              state.policy.exchangeRateLocalPerUsd
+                            ),
+                            state.policy.localCurrencyLabel
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="text-right text-[11px]">
+                        {patioAgeDays > 0 && (
+                          <span
+                            className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-mono font-semibold tabular-nums ${
+                              agingAlert === "red"
+                                ? "bg-rose-100 text-rose-800"
+                                : agingAlert === "yellow"
+                                  ? "bg-amber-100 text-amber-800"
+                                  : "bg-slate-100 text-slate-700"
+                            }`}
+                          >
+                            {agingAlert !== "none" && (
+                              <AlertTriangle className="h-3 w-3" />
+                            )}
+                            {patioAgeDays} días
+                          </span>
+                        )}
+                        {showCosts && financials && (
+                          <div className="mt-1 font-mono font-semibold text-emerald-700 tabular-nums">
+                            Margen {formatUsd(financials.projectedProfitUsd)}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        onClick={() => openDetail(item)}
+                        className={`inline-flex min-h-[44px] flex-1 items-center justify-center rounded-xl text-xs font-semibold transition-colors ${
+                          v.status === "Disponible" &&
+                          canUseQuoter(currentUser.role)
+                            ? "border border-slate-200 bg-slate-50 text-slate-800 hover:bg-slate-100"
+                            : "bg-slate-900 text-white hover:bg-slate-800"
+                        }`}
+                      >
+                        Ver detalle
+                      </button>
+
+                      {v.status === "Disponible" &&
+                        canUseQuoter(currentUser.role) && (
                           <button
                             type="button"
                             onClick={() => onGoToQuoter(v.id)}
-                            className="inline-flex items-center gap-1 rounded-lg bg-[#18181b] px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-zinc-800"
+                            className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-slate-900 text-xs font-semibold text-white hover:bg-slate-800"
                           >
                             <span>Cotizar</span>
-                            <ArrowRight className="h-3 w-3" />
+                            <ArrowRight className="h-3.5 w-3.5" />
                           </button>
                         )}
-                      </div>
-                    </td>
-                  </tr>
+                    </div>
+                  </article>
                 );
               })}
-            </tbody>
-          </table>
-        </div>
+            </div>
+
+            {/* TABLET Y PC (>=768px): Tabla legible con montos alineados a la derecha */}
+            <div className="hidden md:block overflow-x-auto rounded-xl border border-slate-200">
+              <table className="w-full border-collapse text-left">
+                <caption className="sr-only">
+                  Inventario de vehículos con serial de carrocería y estado
+                </caption>
+                <thead className="bg-slate-50 border-b border-slate-200 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                  <tr>
+                    <th className="px-4 py-3.5">Vehículo</th>
+                    <th className="px-4 py-3.5">Serial (VIN) y ubicación</th>
+                    <th className="px-4 py-3.5 text-right">Días en patio</th>
+                    <th className="px-4 py-3.5 text-right">Precio de venta</th>
+                    {showCosts && (
+                      <th className="px-4 py-3.5 text-right">
+                        Costo real y margen
+                      </th>
+                    )}
+                    <th className="px-4 py-3.5">Estado</th>
+                    <th className="px-4 py-3.5 text-right">Acciones</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 text-xs bg-white">
+                  {filtered.map((item) => {
+                    const { vehicle: v, financials, patioAgeDays, agingAlert } =
+                      item;
+                    return (
+                      <tr
+                        key={v.id}
+                        className="hover:bg-slate-50/80 transition-colors"
+                      >
+                        <td className="px-4 py-3.5">
+                          <div className="flex items-center gap-3">
+                            <VehicleIllustration
+                              bodyType={v.bodyType}
+                              className="h-9 w-16 shrink-0"
+                            />
+                            <div>
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] font-bold text-slate-700">
+                                  {v.stockCode}
+                                </span>
+                                <span className="font-bold text-slate-900">
+                                  {v.brand} {v.model} ({v.year})
+                                </span>
+                              </div>
+                              <div className="mt-0.5 text-[11px] text-slate-500">
+                                {v.version} · {v.condition} · {v.color}
+                              </div>
+                            </div>
+                          </div>
+                        </td>
+
+                        <td className="px-4 py-3.5">
+                          <div className="font-mono text-[11px] font-semibold text-slate-900">
+                            {v.vin}
+                          </div>
+                          <div className="text-[11px] text-slate-500">
+                            {v.location} · Placa {v.plate}
+                          </div>
+                        </td>
+
+                        <td className="px-4 py-3.5 text-right">
+                          {patioAgeDays > 0 ? (
+                            <span
+                              className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-mono text-[11px] font-semibold tabular-nums ${
+                                agingAlert === "red"
+                                  ? "bg-rose-100 text-rose-800"
+                                  : agingAlert === "yellow"
+                                    ? "bg-amber-100 text-amber-800"
+                                    : "bg-slate-100 text-slate-700"
+                              }`}
+                            >
+                              {agingAlert !== "none" && (
+                                <AlertTriangle className="h-3 w-3" />
+                              )}
+                              {patioAgeDays} días
+                            </span>
+                          ) : (
+                            <span className="text-slate-400">—</span>
+                          )}
+                        </td>
+
+                        <td className="px-4 py-3.5 text-right">
+                          <div className="font-mono font-bold tabular-nums text-slate-900">
+                            {formatUsd(v.listPriceUsd)}
+                          </div>
+                          <div className="font-mono text-[10px] tabular-nums text-slate-500">
+                            {formatLocal(
+                              usdToLocal(
+                                v.listPriceUsd,
+                                state.policy.exchangeRateLocalPerUsd
+                              ),
+                              state.policy.localCurrencyLabel
+                            )}
+                          </div>
+                        </td>
+
+                        {showCosts && (
+                          <td className="px-4 py-3.5 text-right">
+                            {financials ? (
+                              <>
+                                <div className="font-mono font-semibold tabular-nums text-slate-800">
+                                  {formatUsd(financials.totalRealCostUsd)}
+                                </div>
+                                <div
+                                  className={`font-mono text-[11px] font-bold tabular-nums ${
+                                    Number(financials.projectedProfitUsd) >= 0
+                                      ? "text-emerald-700"
+                                      : "text-rose-600"
+                                  }`}
+                                >
+                                  Ganancia {formatUsd(financials.projectedProfitUsd)}{" "}
+                                  ({financials.marginPct}%)
+                                </div>
+                              </>
+                            ) : null}
+                          </td>
+                        )}
+
+                        <td className="px-4 py-3.5">
+                          <span
+                            className={`inline-flex rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${VEHICLE_STATUS_BADGE[v.status]}`}
+                          >
+                            {v.status}
+                          </span>
+                          {v.status === "Reservado" && v.reservedByName && (
+                            <div className="mt-0.5 text-[10px] text-blue-800">
+                              Por {v.reservedByName}
+                            </div>
+                          )}
+                        </td>
+
+                        <td className="px-4 py-3.5 text-right">
+                          <div className="inline-flex flex-wrap justify-end gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => openDetail(item)}
+                              className="min-h-[36px] rounded-lg border border-slate-200 bg-white px-3 text-[11px] font-semibold text-slate-800 hover:bg-slate-100"
+                            >
+                              Ver detalle
+                            </button>
+                            {v.status === "Disponible" &&
+                              canUseQuoter(currentUser.role) && (
+                                <button
+                                  type="button"
+                                  onClick={() => onGoToQuoter(v.id)}
+                                  className="inline-flex min-h-[36px] items-center gap-1 rounded-lg bg-slate-900 px-3 text-[11px] font-semibold text-white hover:bg-slate-800"
+                                >
+                                  <span>Cotizar</span>
+                                  <ArrowRight className="h-3 w-3" />
+                                </button>
+                              )}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </>
+        )}
       </section>
 
-      {/* Dialog Ficha 360° */}
-      <NativeDialog
+      {/* Panel lateral derecho (Desktop/Tablet) / Hoja inferior (Móvil): Detalle del vehículo */}
+      <SlideOverDrawer
         open={Boolean(selectedItem)}
         onClose={() => setSelectedId(null)}
         title={
           selectedItem
-            ? `${selectedItem.vehicle.stockCode} · ${selectedItem.vehicle.brand} ${selectedItem.vehicle.model} (${selectedItem.vehicle.year})`
-            : "Ficha 360°"
+            ? `${selectedItem.vehicle.brand} ${selectedItem.vehicle.model} (${selectedItem.vehicle.year})`
+            : "Detalle del vehículo"
         }
         subtitle={
           selectedItem
-            ? `VIN: ${selectedItem.vehicle.vin} · Placa: ${selectedItem.vehicle.plate} · ${selectedItem.vehicle.location}`
+            ? `${selectedItem.vehicle.stockCode} · Serial: ${selectedItem.vehicle.vin} · Placa: ${selectedItem.vehicle.plate}`
             : undefined
+        }
+        footer={
+          selectedItem &&
+          selectedItem.vehicle.status === "Disponible" &&
+          canUseQuoter(currentUser.role) ? (
+            <button
+              type="button"
+              onClick={() => {
+                const vId = selectedItem.vehicle.id;
+                setSelectedId(null);
+                onGoToQuoter(vId);
+              }}
+              className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-slate-900 text-xs font-semibold text-white hover:bg-slate-800"
+            >
+              <span>Cotizar este vehículo</span>
+              <ArrowRight className="h-4 w-4" />
+            </button>
+          ) : undefined
         }
       >
         {selectedItem && (
           <div className="space-y-5">
-            <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-zinc-200 bg-[#f4f3ef] p-4">
+            <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-slate-200 bg-slate-50 p-4">
               <div className="flex items-center gap-3">
                 <VehicleIllustration
                   bodyType={selectedItem.vehicle.bodyType}
                   className="h-12 w-24"
                 />
                 <div className="text-xs">
-                  <div className="font-bold text-zinc-900">
+                  <div className="font-bold text-slate-900">
                     {selectedItem.vehicle.version} · {selectedItem.vehicle.color}
                   </div>
-                  <div className="text-zinc-600">
+                  <div className="text-slate-600">
                     {selectedItem.vehicle.condition} ·{" "}
-                    {selectedItem.vehicle.mileageKm.toLocaleString("es-VE")} km
+                    {selectedItem.vehicle.mileageKm.toLocaleString("es-VE")} km ·{" "}
+                    {selectedItem.vehicle.location}
                   </div>
-                  <div className="mt-1">
+                  <div className="mt-1.5">
                     <span
-                      className={`inline-flex rounded-full border px-2 py-0.5 text-[10px] font-semibold ${STATUS_BADGE[selectedItem.vehicle.status]}`}
+                      className={`inline-flex rounded-full border px-2.5 py-0.5 text-[10px] font-semibold ${VEHICLE_STATUS_BADGE[selectedItem.vehicle.status]}`}
                     >
                       {selectedItem.vehicle.status}
                     </span>
@@ -476,11 +649,11 @@ export function InventoryView({
               </div>
 
               <div className="text-right">
-                <div className="text-[11px] text-zinc-500">Precio Lista</div>
-                <div className="font-display text-xl font-bold tabular-nums text-zinc-900">
+                <div className="text-[11px] text-slate-500">Precio de venta</div>
+                <div className="font-display text-xl font-bold tabular-nums text-slate-900">
                   {formatUsd(selectedItem.vehicle.listPriceUsd)}
                 </div>
-                <div className="font-mono text-[11px] tabular-nums text-zinc-500">
+                <div className="font-mono text-[11px] tabular-nums text-slate-500">
                   {formatLocal(
                     usdToLocal(
                       selectedItem.vehicle.listPriceUsd,
@@ -492,29 +665,36 @@ export function InventoryView({
               </div>
             </div>
 
-            {/* Máquina de estados estricta */}
-            {ALLOWED_VEHICLE_TRANSITIONS[selectedItem.vehicle.status].length > 0 && (
-              <div className="rounded-xl border border-zinc-200 bg-white p-3.5 flex flex-wrap items-center justify-between gap-2">
-                <span className="text-xs font-semibold text-zinc-700">
-                  Transiciones permitidas desde &ldquo;{selectedItem.vehicle.status}&rdquo;:
+            {ALLOWED_VEHICLE_TRANSITIONS[selectedItem.vehicle.status].length >
+              0 && (
+              <div className="rounded-xl border border-slate-200 bg-white p-3.5 flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-slate-700">
+                  Siguiente paso permitido:
                 </span>
                 <div className="flex flex-wrap gap-2">
-                  {ALLOWED_VEHICLE_TRANSITIONS[selectedItem.vehicle.status].map((nextSt) => {
-                    const disabledByRole =
-                      (nextSt === "Disponible" && !canEditPdi(currentUser.role)) ||
-                      (nextSt === "Reservado" && !canUseQuoter(currentUser.role)) ||
+                  {ALLOWED_VEHICLE_TRANSITIONS[
+                    selectedItem.vehicle.status
+                  ].map((nextSt) => {
+                    if (
                       nextSt === "Vendido (En Trámite)" ||
-                      nextSt === "Entregado";
-                    if (nextSt === "Vendido (En Trámite)" || nextSt === "Entregado") {
-                      return null; // Esas transiciones solo ocurren desde Cotizador / Compuerta de Entrega
+                      nextSt === "Entregado"
+                    ) {
+                      return null;
                     }
+                    const disabledByRole =
+                      (nextSt === "Disponible" &&
+                        !canEditPdi(currentUser.role)) ||
+                      (nextSt === "Reservado" &&
+                        !canUseQuoter(currentUser.role));
                     return (
                       <button
                         key={nextSt}
                         type="button"
                         disabled={disabledByRole}
-                        onClick={() => handleTransition(selectedItem.vehicle.id, nextSt)}
-                        className="rounded-xl bg-[#18181b] px-3 py-1.5 text-xs font-semibold text-white hover:bg-zinc-800 disabled:opacity-40"
+                        onClick={() =>
+                          handleTransition(selectedItem.vehicle.id, nextSt)
+                        }
+                        className="min-h-[44px] rounded-xl bg-slate-900 px-3.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-40"
                       >
                         Pasar a {nextSt}
                       </button>
@@ -524,88 +704,101 @@ export function InventoryView({
               </div>
             )}
 
-            {/* Ficha Financiera Interna vs Blindaje RBAC */}
+            {/* Costos internos ocultos para Vendedor / Patio y Taller / Trámites */}
             {selectedItem.financials ? (
-              <div className="rounded-xl border border-zinc-200 bg-white p-4 space-y-3">
+              <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h3 className="text-xs font-bold uppercase tracking-wide text-zinc-600">
-                    Ficha Financiera Interna (Solo Dirección / Gerencia / Finanzas)
+                  <h3 className="text-xs font-bold uppercase tracking-wide text-slate-600">
+                    Resumen financiero interno
                   </h3>
                   {canEditVehiclePrice(currentUser.role) && (
-                    <form onSubmit={handleUpdatePrice} className="flex items-center gap-1.5">
+                    <form
+                      onSubmit={handleUpdatePrice}
+                      className="flex items-center gap-1.5"
+                    >
                       <input
                         type="number"
                         step="0.01"
                         min="1"
-                        aria-label="Editar precio base USD"
+                        aria-label="Editar precio de venta USD"
                         value={priceDraft}
                         onChange={(e) => setPriceDraft(e.target.value)}
-                        className="w-28 rounded-lg border border-zinc-300 px-2 py-1 font-mono text-xs font-bold tabular-nums"
+                        className="min-h-[40px] w-28 rounded-lg border border-slate-300 px-2.5 font-mono text-xs font-bold tabular-nums"
                       />
                       <button
                         type="submit"
-                        className="rounded-lg bg-[#ff8400] px-2.5 py-1 text-[11px] font-bold text-zinc-950"
+                        className="min-h-[40px] rounded-lg border border-slate-300 bg-slate-100 px-3 text-xs font-semibold text-slate-900 hover:bg-slate-200"
                       >
-                        Actualizar Precio
+                        Cambiar precio
                       </button>
                     </form>
                   )}
                 </div>
 
-                <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-                  <div className="rounded-xl bg-[#fafafa] p-2.5">
-                    <div className="text-[11px] text-zinc-500">Costo Adquisición</div>
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div className="rounded-xl bg-slate-50 p-3">
+                    <div className="text-[11px] text-slate-500">
+                      Costo de compra
+                    </div>
                     <div className="font-mono text-sm font-bold tabular-nums">
                       {formatUsd(selectedItem.financials.acquisitionCostUsd)}
                     </div>
                   </div>
-                  <div className="rounded-xl bg-[#fafafa] p-2.5">
-                    <div className="text-[11px] text-zinc-500">Alistamiento PDI</div>
+                  <div className="rounded-xl bg-slate-50 p-3">
+                    <div className="text-[11px] text-slate-500">
+                      Gastos de taller
+                    </div>
                     <div className="font-mono text-sm font-bold tabular-nums text-amber-700">
                       {formatUsd(selectedItem.financials.pdiExpensesUsd)}
                     </div>
                   </div>
-                  <div className="rounded-xl bg-[#fafafa] p-2.5">
-                    <div className="text-[11px] text-zinc-500">Legales / Operativos</div>
+                  <div className="rounded-xl bg-slate-50 p-3">
+                    <div className="text-[11px] text-slate-500">
+                      Trámites y otros
+                    </div>
                     <div className="font-mono text-sm font-bold tabular-nums text-amber-700">
                       {formatUsd(selectedItem.financials.legalAndOpsExpensesUsd)}
                     </div>
                   </div>
-                  <div className="rounded-xl bg-[#18181b] p-2.5 text-white">
-                    <div className="text-[11px] text-zinc-400">Costo Real / Margen</div>
+                  <div className="rounded-xl bg-slate-900 p-3 text-white">
+                    <div className="text-[11px] text-slate-300">
+                      Costo total y ganancia
+                    </div>
                     <div className="font-mono text-sm font-bold tabular-nums">
                       {formatUsd(selectedItem.financials.totalRealCostUsd)}
                     </div>
                     <div className="text-[10px] font-semibold text-emerald-400 tabular-nums">
-                      +{formatUsd(selectedItem.financials.projectedProfitUsd)} ({selectedItem.financials.marginPct}%)
+                      +{formatUsd(selectedItem.financials.projectedProfitUsd)} (
+                      {selectedItem.financials.marginPct}%)
                     </div>
                   </div>
                 </div>
               </div>
             ) : (
-              <div className="flex items-center gap-2 rounded-xl border border-zinc-200 bg-zinc-50 p-3 text-xs text-zinc-600">
-                <Lock className="h-4 w-4 shrink-0 text-zinc-500" />
+              <div className="flex items-center gap-2.5 rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs text-slate-600">
+                <Lock className="h-4 w-4 shrink-0 text-slate-500" />
                 <span>
-                  Blindaje RBAC activo: los costos de adquisición y utilidades netas no son visibles para tu rol ({currentUser.shortLabel}).
+                  Los costos internos y márgenes solo están disponibles para
+                  Dirección, Gerencia y Administración.
                 </span>
               </div>
             )}
 
-            {/* Gastos asociados */}
             {canAddVehicleExpense(currentUser.role) && (
-              <div className="rounded-xl border border-zinc-200 bg-[#fafafa] p-4 space-y-3">
-                <h3 className="text-xs font-bold text-zinc-900">
-                  Registrar Gasto de Reacondicionamiento / Legal ({selectedItem.expenses.length})
+              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-3">
+                <h3 className="text-xs font-bold text-slate-900">
+                  Gastos asociados al vehículo ({selectedItem.expenses.length})
                 </h3>
                 {selectedItem.expenses.length > 0 && (
                   <div className="space-y-1.5">
                     {selectedItem.expenses.map((exp) => (
                       <div
                         key={exp.id}
-                        className="flex items-center justify-between rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-xs"
+                        className="flex items-center justify-between rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs"
                       >
                         <div>
-                          <span className="font-semibold">{exp.kind}:</span> {exp.description}
+                          <span className="font-semibold">{exp.kind}:</span>{" "}
+                          {exp.description}
                         </div>
                         <span className="font-mono font-bold tabular-nums">
                           {formatUsd(exp.amountUsd)}
@@ -615,117 +808,121 @@ export function InventoryView({
                   </div>
                 )}
 
-                <form key={expKey} onSubmit={handleAddExpense} className="grid gap-2.5 sm:grid-cols-4">
+                <form
+                  key={expKey}
+                  onSubmit={handleAddExpense}
+                  className="grid gap-2.5 sm:grid-cols-2"
+                >
                   <select
                     aria-label="Tipo de gasto"
                     value={expKind}
                     onChange={(e) => setExpKind(e.target.value as ExpenseKind)}
-                    className="rounded-xl border border-zinc-300 bg-white px-2.5 py-2 text-xs"
+                    className="min-h-[44px] rounded-xl border border-slate-300 bg-white px-3 text-xs"
                   >
-                    <option value="Alistamiento PDI">Alistamiento PDI</option>
+                    <option value="Preparación y taller">
+                      Preparación y taller
+                    </option>
                     {currentUser.role !== "pdi" && (
                       <>
-                        <option value="Legal">Legal</option>
-                        <option value="Operativo">Operativo</option>
+                        <option value="Legal">Legal / Trámites</option>
+                        <option value="Operativo">Gasto operativo</option>
                       </>
                     )}
                   </select>
+                  <input
+                    required
+                    type="number"
+                    step="0.01"
+                    min="0.01"
+                    value={expAmount}
+                    onChange={(e) => setExpAmount(e.target.value)}
+                    placeholder="Monto en USD"
+                    className="field-control min-h-[44px] rounded-xl border border-slate-300 bg-white px-3 font-mono text-xs font-bold tabular-nums"
+                  />
                   <input
                     required
                     minLength={2}
                     value={expDesc}
                     onChange={(e) => setExpDesc(e.target.value)}
                     placeholder="Descripción del gasto..."
-                    className="field-control sm:col-span-2 rounded-xl border border-zinc-300 bg-white px-3 py-2 text-xs"
+                    className="field-control min-h-[44px] sm:col-span-2 rounded-xl border border-slate-300 bg-white px-3 text-xs"
                   />
-                  <div className="flex gap-1.5">
-                    <input
-                      required
-                      type="number"
-                      step="0.01"
-                      min="0.01"
-                      value={expAmount}
-                      onChange={(e) => setExpAmount(e.target.value)}
-                      placeholder="USD"
-                      className="field-control w-full rounded-xl border border-zinc-300 bg-white px-2.5 py-2 font-mono text-xs font-bold tabular-nums"
-                    />
-                    <button
-                      type="submit"
-                      className="shrink-0 rounded-xl bg-[#18181b] px-3 py-2 text-xs font-semibold text-white"
-                    >
-                      Sumar
-                    </button>
-                  </div>
+                  <button
+                    type="submit"
+                    className="min-h-[44px] sm:col-span-2 rounded-xl border border-slate-300 bg-white px-4 text-xs font-semibold text-slate-900 hover:bg-slate-100"
+                  >
+                    Sumar gasto al vehículo
+                  </button>
                 </form>
               </div>
             )}
           </div>
         )}
-      </NativeDialog>
+      </SlideOverDrawer>
 
-      {/* Dialog Alta de Vehículo (Integridad VIN) */}
+      {/* Modal Agregar Vehículo */}
       <NativeDialog
         open={createOpen}
         onClose={() => setCreateOpen(false)}
-        title="Alta de Vehículo con Integridad VIN"
-        subtitle="El sistema bloquea automáticamente cualquier VIN / Serial de Chasis duplicado."
+        title="Agregar vehículo nuevo o usado"
+        subtitle="El sistema verifica automáticamente que el serial de carrocería (VIN) no esté repetido."
       >
         <form onSubmit={handleCreateVehicle} className="grid gap-3 sm:grid-cols-2">
           {createError && (
             <div
               role="alert"
-              className="sm:col-span-2 rounded-xl border border-red-300 bg-red-50 px-3.5 py-2.5 text-xs font-semibold text-red-800"
+              className="sm:col-span-2 rounded-xl border border-rose-300 bg-rose-50 px-3.5 py-2.5 text-xs font-semibold text-rose-800"
             >
               {createError}
             </div>
           )}
 
           <label className="text-xs">
-            <span className="font-semibold text-zinc-700">Marca *</span>
+            <span className="font-semibold text-slate-700">Marca *</span>
             <input
               required
               value={nBrand}
               onChange={(e) => setNBrand(e.target.value)}
               placeholder="Ej: Andina"
-              className="field-control mt-1 w-full rounded-xl border border-zinc-300 px-3 py-2 text-xs"
+              className="field-control mt-1 min-h-[44px] w-full rounded-xl border border-slate-300 px-3 text-xs"
             />
           </label>
           <label className="text-xs">
-            <span className="font-semibold text-zinc-700">Modelo *</span>
+            <span className="font-semibold text-slate-700">Modelo *</span>
             <input
               required
               value={nModel}
               onChange={(e) => setNModel(e.target.value)}
               placeholder="Ej: SUV Touring"
-              className="field-control mt-1 w-full rounded-xl border border-zinc-300 px-3 py-2 text-xs"
+              className="field-control mt-1 min-h-[44px] w-full rounded-xl border border-slate-300 px-3 text-xs"
             />
           </label>
           <label className="text-xs">
-            <span className="font-semibold text-zinc-700">Versión</span>
+            <span className="font-semibold text-slate-700">Versión</span>
             <input
               value={nVersion}
               onChange={(e) => setNVersion(e.target.value)}
               placeholder="Ej: 4x4 Automático"
-              className="mt-1 w-full rounded-xl border border-zinc-300 px-3 py-2 text-xs"
+              className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-300 px-3 text-xs"
             />
           </label>
           <div className="grid grid-cols-2 gap-2">
             <label className="text-xs">
-              <span className="font-semibold text-zinc-700">Año *</span>
+              <span className="font-semibold text-slate-700">Año *</span>
               <input
                 required
                 type="number"
                 value={nYear}
                 onChange={(e) => setNYear(e.target.value)}
-                className="mt-1 w-full rounded-xl border border-zinc-300 px-3 py-2 font-mono text-xs"
+                className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-300 px-3 font-mono text-xs"
               />
             </label>
             <label className="text-xs">
-              <span className="font-semibold text-zinc-700">Carrocería *</span>
+              <span className="font-semibold text-slate-700">Tipo *</span>
               <select
                 value={nBody}
                 onChange={(e) => setNBody(e.target.value as BodyType)}
-                className="mt-1 w-full rounded-xl border border-zinc-300 bg-white px-2.5 py-2 text-xs"
+                className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-300 bg-white px-2.5 text-xs"
               >
                 <option value="SUV">SUV</option>
                 <option value="Sedán">Sedán</option>
@@ -736,89 +933,95 @@ export function InventoryView({
           </div>
 
           <label className="text-xs">
-            <span className="font-semibold text-zinc-700">VIN / Chasis Único *</span>
+            <span className="font-semibold text-slate-700">
+              Serial de carrocería (VIN) *
+            </span>
             <input
               required
               minLength={6}
               value={nVin}
               onChange={(e) => setNVin(e.target.value)}
               placeholder="Ej: 9GA99SUV260000999"
-              className="field-control mt-1 w-full rounded-xl border border-zinc-300 px-3 py-2 font-mono text-xs uppercase"
+              className="field-control mt-1 min-h-[44px] w-full rounded-xl border border-slate-300 px-3 font-mono text-xs uppercase"
             />
           </label>
 
           <div className="grid grid-cols-2 gap-2">
             <label className="text-xs">
-              <span className="font-semibold text-zinc-700">Placa</span>
+              <span className="font-semibold text-slate-700">Placa</span>
               <input
                 value={nPlate}
                 onChange={(e) => setNPlate(e.target.value)}
                 placeholder="SIN PLACA"
-                className="mt-1 w-full rounded-xl border border-zinc-300 px-3 py-2 font-mono text-xs uppercase"
+                className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-300 px-3 font-mono text-xs uppercase"
               />
             </label>
             <label className="text-xs">
-              <span className="font-semibold text-zinc-700">Condición</span>
+              <span className="font-semibold text-slate-700">Condición</span>
               <select
                 value={nCond}
                 onChange={(e) => setNCond(e.target.value as VehicleCondition)}
-                className="mt-1 w-full rounded-xl border border-zinc-300 bg-white px-2.5 py-2 text-xs"
+                className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-300 bg-white px-2.5 text-xs"
               >
                 <option value="Nuevo">Nuevo</option>
-                <option value="Usado-Retoma">Usado-Retoma</option>
+                <option value="Usado (Retoma)">Usado (Retoma)</option>
               </select>
             </label>
           </div>
 
           <div className="grid grid-cols-2 gap-2">
             <label className="text-xs">
-              <span className="font-semibold text-zinc-700">Color</span>
+              <span className="font-semibold text-slate-700">Color</span>
               <input
                 value={nColor}
                 onChange={(e) => setNColor(e.target.value)}
                 placeholder="Blanco"
-                className="mt-1 w-full rounded-xl border border-zinc-300 px-3 py-2 text-xs"
+                className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-300 px-3 text-xs"
               />
             </label>
             <label className="text-xs">
-              <span className="font-semibold text-zinc-700">Kilometraje</span>
+              <span className="font-semibold text-slate-700">Kilometraje</span>
               <input
                 type="number"
                 min="0"
                 value={nKm}
                 onChange={(e) => setNKm(e.target.value)}
-                className="mt-1 w-full rounded-xl border border-zinc-300 px-3 py-2 font-mono text-xs"
+                className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-300 px-3 font-mono text-xs"
               />
             </label>
           </div>
 
           <div className="grid grid-cols-2 gap-2">
             <label className="text-xs">
-              <span className="font-semibold text-zinc-700">Ubicación</span>
+              <span className="font-semibold text-slate-700">Ubicación</span>
               <input
                 value={nLocation}
                 onChange={(e) => setNLocation(e.target.value)}
-                className="mt-1 w-full rounded-xl border border-zinc-300 px-3 py-2 text-xs"
+                className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-300 px-3 text-xs"
               />
             </label>
             <label className="text-xs">
-              <span className="font-semibold text-zinc-700">Estado Inicial</span>
+              <span className="font-semibold text-slate-700">Estado inicial</span>
               <select
                 value={nStatus}
                 onChange={(e) =>
-                  setNStatus(e.target.value as "En Tránsito" | "En Alistamiento (PDI)")
+                  setNStatus(
+                    e.target.value as "En Tránsito" | "En preparación"
+                  )
                 }
-                className="mt-1 w-full rounded-xl border border-zinc-300 bg-white px-2.5 py-2 text-xs"
+                className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-300 bg-white px-2.5 text-xs"
               >
-                <option value="En Alistamiento (PDI)">En Alistamiento (PDI)</option>
+                <option value="En preparación">En preparación</option>
                 <option value="En Tránsito">En Tránsito</option>
               </select>
             </label>
           </div>
 
-          {canViewFinancialCosts(currentUser.role) ? (
+          {showCosts ? (
             <label className="text-xs">
-              <span className="font-semibold text-zinc-700">Costo Adquisición USD *</span>
+              <span className="font-semibold text-slate-700">
+                Costo de compra (USD) *
+              </span>
               <input
                 required
                 type="number"
@@ -826,17 +1029,19 @@ export function InventoryView({
                 min="1"
                 value={nAcqCost}
                 onChange={(e) => setNAcqCost(e.target.value)}
-                className="field-control mt-1 w-full rounded-xl border border-zinc-300 px-3 py-2 font-mono text-xs font-bold"
+                className="field-control mt-1 min-h-[44px] w-full rounded-xl border border-slate-300 px-3 font-mono text-xs font-bold"
               />
             </label>
           ) : (
-            <div className="flex items-center rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2 text-[11px] text-zinc-500">
-              El costo de adquisición será cargado por Administración / Dirección.
+            <div className="flex items-center rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-[11px] text-slate-500">
+              El costo de compra será cargado luego por Administración o Dirección.
             </div>
           )}
 
           <label className="text-xs">
-            <span className="font-semibold text-zinc-700">Precio Lista Comercial USD *</span>
+            <span className="font-semibold text-slate-700">
+              Precio de venta (USD) *
+            </span>
             <input
               required
               type="number"
@@ -844,17 +1049,17 @@ export function InventoryView({
               min="1"
               value={nListPrice}
               onChange={(e) => setNListPrice(e.target.value)}
-              className="field-control mt-1 w-full rounded-xl border border-zinc-300 px-3 py-2 font-mono text-xs font-bold"
+              className="field-control mt-1 min-h-[44px] w-full rounded-xl border border-slate-300 px-3 font-mono text-xs font-bold"
             />
           </label>
 
           <label className="text-xs sm:col-span-2">
-            <span className="font-semibold text-zinc-700">Notas de recepción</span>
+            <span className="font-semibold text-slate-700">Notas</span>
             <textarea
               rows={2}
               value={nNotes}
               onChange={(e) => setNNotes(e.target.value)}
-              className="mt-1 w-full rounded-xl border border-zinc-300 p-2.5 text-xs"
+              className="mt-1 w-full rounded-xl border border-slate-300 p-2.5 text-xs"
             />
           </label>
 
@@ -862,15 +1067,15 @@ export function InventoryView({
             <button
               type="button"
               onClick={() => setCreateOpen(false)}
-              className="rounded-xl border border-zinc-300 px-4 py-2 text-xs font-semibold text-zinc-700"
+              className="min-h-[44px] rounded-xl border border-slate-300 px-4 text-xs font-semibold text-slate-700"
             >
               Cancelar
             </button>
             <button
               type="submit"
-              className="rounded-xl bg-[#ff8400] px-5 py-2 text-xs font-bold text-zinc-950 hover:bg-[#e97800]"
+              className="min-h-[44px] rounded-xl bg-slate-900 px-5 text-xs font-semibold text-white hover:bg-slate-800"
             >
-              Registrar Vehículo
+              Guardar vehículo
             </button>
           </div>
         </form>

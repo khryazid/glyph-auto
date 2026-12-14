@@ -2,7 +2,7 @@ import { z } from "zod";
 import { createDmsSeed } from "./seeds";
 import type { DmsState } from "./types";
 
-const STORAGE_KEY = "glyph_auto_dms_v1";
+const STORAGE_KEY = "glyph_auto_dms_v2";
 
 const SERVER_SEED: DmsState = createDmsSeed();
 

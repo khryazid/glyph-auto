@@ -2,13 +2,13 @@
 
 :root {
   color-scheme: light;
-  --bg-page: #fafafa;
-  --bg-stage: #f4f3ef;
+  --bg-page: #f8fafc;
+  --bg-stage: #f1f5f9;
   --bg-card: #ffffff;
-  --ink-primary: #18181b;
-  --ink-muted: #71717a;
-  --accent-amber: #ff8400;
-  --focus-ring: #3370ff;
+  --ink-primary: #0f172a;
+  --ink-muted: #64748b;
+  --accent-primary: #1e3a8a;
+  --focus-ring: #1d4ed8;
 }
 
 html {
@@ -49,13 +49,15 @@ pre,
 
 @layer components {
   .no-scrollbar,
-  dialog.auto-dialog {
+  dialog.auto-dialog,
+  dialog.slide-drawer {
     scrollbar-width: none;
   }
 
   @supports not (scrollbar-width: none) {
     .no-scrollbar::-webkit-scrollbar,
-    dialog.auto-dialog::-webkit-scrollbar {
+    dialog.auto-dialog::-webkit-scrollbar,
+    dialog.slide-drawer::-webkit-scrollbar {
       display: none;
     }
   }
@@ -67,9 +69,9 @@ pre,
   .tab-indicator-btn[aria-selected="true"]::after {
     content: "";
     position: absolute;
-    inset-inline: 0.65rem;
+    inset-inline: 0.5rem;
     inset-block-end: 0;
-    border-block-end: 3px solid var(--accent-amber);
+    border-block-end: 2.5px solid var(--ink-primary);
   }
 
   .table-wrapper {
@@ -170,9 +172,10 @@ dialog::backdrop {
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  dialog.auto-dialog {
+  dialog.auto-dialog,
+  dialog.slide-drawer {
     opacity: 0;
-    transform: translateY(10px) scale(0.985);
+    transform: translateY(12px);
     transition:
       opacity 0.2s ease-out,
       transform 0.22s cubic-bezier(0.22, 1, 0.36, 1),
@@ -181,15 +184,31 @@ dialog::backdrop {
     transition-behavior: allow-discrete;
   }
 
-  dialog.auto-dialog[open] {
+  @media (min-width: 768px) {
+    dialog.slide-drawer {
+      transform: translateX(24px);
+    }
+  }
+
+  dialog.auto-dialog[open],
+  dialog.slide-drawer[open] {
     opacity: 1;
-    transform: translateY(0) scale(1);
+    transform: translate(0, 0);
   }
 
   @starting-style {
     dialog.auto-dialog[open] {
       opacity: 0;
-      transform: translateY(12px) scale(0.985);
+      transform: translateY(12px);
+    }
+    dialog.slide-drawer[open] {
+      opacity: 0;
+      transform: translateY(20px);
+    }
+    @media (min-width: 768px) {
+      dialog.slide-drawer[open] {
+        transform: translateX(28px);
+      }
     }
   }
 }

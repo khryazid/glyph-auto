@@ -1,25 +1,22 @@
-# Glyph Auto — Sistema Administrativo DMS + CRM para Concesionarios
+# Glyph Auto — Gestión Integral para Concesionarios
 
-Plataforma modular B2B enfocada en cero fricción, trazabilidad y eliminación de errores humanos mediante reglas de negocio estrictas en dominio, persistencia desacoplada (`localStorage` en Fase 1, PostgreSQL / Supabase en Fase 2) y control de acceso por rol (RBAC).
+Plataforma modular pensada para usarse sin capacitación previa, con lenguaje claro del concesionario, cero fricción operativa y vistas adaptadas para **celular**, **tablet** y **computadora de escritorio**.
 
-## Arquitectura (`src/`)
+## Vistas y Áreas por Cargo (`Ver como:`)
 
-- `src/lib/dms/types.ts`: Entidades, máquina de 6 estados de vehículo (`En Tránsito` → `En Alistamiento (PDI)` → `Disponible` → `Reservado` → `Vendido (En Trámite)` → `Entregado`) y perfiles de los 6 roles RBAC.
-- `src/lib/dms/money.ts`: Cálculos exactos con `decimal.js`, conversión multimoneda USD / moneda local (`Bs`) y cuota de financiamiento.
-- `src/lib/dms/rbac.ts`: Guards por rol y proyección de inventario (`projectVehicleForRole`) que oculta costos de adquisición y márgenes a Asesores de Ventas y Patio/PDI.
-- `src/lib/dms/rules.ts`: Validaciones anti-error humano (anti-doble venta en `Reservado`, unicidad de VIN, motivo obligatorio en `Perdido`, tasa congelada en pagos locales y evaluación de la Compuerta de Entrega de 3 barreras).
-- `src/lib/dms/repository.ts` y `src/lib/dms/service.ts`: Repositorio reactivo (`useSyncExternalStore`) y servicios transaccionales que registran eventos en la bitácora inmutable.
-- `src/lib/dms/seeds.ts`: Dataset semilla con concesionario de demostración **AutoMotors Los Andes**, 12 vehículos de marcas genéricas (`Andina`, `Terra`, `Veloce`, `Nordic`, `Cima`, `Solaris`), 10 leads en embudo CRM, 3 financiamientos activos, 2 solicitudes de descuento pendientes y 1 entrega a 1 check legal de desbloquearse.
-- `src/components/dms/`: Vistas modulares (`DashboardView`, `InventoryView`, `CrmView`, `QuoterView`, `FinanceView`, `DeliveryGateView`, `AuditView`, `DmsShell`, `DmsApp`).
+El selector superior **Ver como:** permite probar cada perfil operativo en tiempo real:
+1. **Dueño / Dirección:** Resumen del día, ganancia neta real, dinero en patio, aprobaciones de descuentos e historial de movimientos.
+2. **Gerente Comercial:** Precios, topes de descuento, seguimiento de clientes y resultados del equipo.
+3. **Vendedor:** Sus propios clientes interesados, vehículos disponibles y cotizador en vivo (costos internos ocultos).
+4. **Administración y Cobranzas:** Pagos en dólares y moneda local con tasa guardada al cobro, cuotas vencidas, gastos y comisiones.
+5. **Patio y Taller:** Registro por serial de carrocería (VIN), revisión de taller de 5 puntos y gastos de preparación.
+6. **Trámites y Entregas:** Carpeta de documentos legales y entrega final únicamente cuando Pago, Taller y Trámites están completos.
 
-## Roles (Demo Switcher en Vivo)
+## Estructura del Código (`src/`)
 
-1. **Dueño / Director General**
-2. **Gerente Comercial / Operaciones**
-3. **Asesor de Ventas**
-4. **Administración, Finanzas y Cobranzas**
-5. **Logística / Patio y Taller PDI**
-6. **Gestoría / Trámites Legales y Entregas**
+- `src/lib/dms/types.ts`, `money.ts`, `rbac.ts`, `rules.ts`, `repository.ts`, `service.ts`, `seeds.ts`, `statusStyles.ts`: Lógica del negocio desacoplada, cálculos exactos con `decimal.js`, reglas anti-doble venta / serial único y semáforo visual uniforme.
+- `src/components/SlideOverDrawer.tsx`, `NativeDialog.tsx`: Paneles laterales deslizables en PC/tablet y hojas inferiores táctiles en celular.
+- `src/components/dms/`: `DmsShell`, `DmsApp`, `DashboardView`, `InventoryView`, `CrmView`, `QuoterView`, `FinanceView`, `DeliveryGateView`, `AuditView`, `VehicleIllustration`.
 
 ## Ejecución local
 
@@ -29,9 +26,3 @@ npm run dev
 ```
 
 Abre `http://localhost:3005`.
-
-## Preparación para Producción (Supabase Fase 2)
-
-1. Ejecuta [`supabase/migrations/0001_initial_glyph_auto.sql`](supabase/migrations/0001_initial_glyph_auto.sql) en tu proyecto Supabase.
-2. Configura `NEXT_PUBLIC_AUTO_DEMO_MODE=0`, `NEXT_PUBLIC_SUPABASE_URL` y `NEXT_PUBLIC_SUPABASE_ANON_KEY`.
-3. Crea el primer usuario en Supabase Auth y ejecuta `public.bootstrap_dealership(...)`.

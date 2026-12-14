@@ -5,8 +5,8 @@ export default function HomePage() {
   return (
     <Suspense
       fallback={
-        <div className="min-h-screen bg-[#fafafa] p-8 text-center text-xs text-zinc-500">
-          Cargando sistema DMS de AutoMotors Los Andes...
+        <div className="min-h-screen bg-slate-50 p-8 text-center text-xs text-slate-500">
+          Cargando panel de AutoMotors Los Andes...
         </div>
       }
     >

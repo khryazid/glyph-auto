@@ -42,66 +42,66 @@ export const ROLE_PROFILES: Record<UserRole, UserProfile> = {
     id: "usr-owner",
     role: "owner",
     name: "Ricardo Mendoza",
-    title: "Dueño / Director General",
+    title: "Dueño / Dirección",
     shortLabel: "Dueño",
     description:
-      "Visión total: liquidez, utilidad neta real, aprobaciones excepcionales y auditoría.",
+      "Resumen general, ganancias reales, aprobaciones y registro de movimientos.",
   },
   manager: {
     id: "usr-manager",
     role: "manager",
     name: "Valeria Duarte",
-    title: "Gerente Comercial / Operaciones",
+    title: "Gerente Comercial",
     shortLabel: "Gerente",
     description:
-      "Políticas de precios, tope de descuentos, embudo CRM y desempeño del equipo.",
+      "Precios, financiamiento, aprobación de descuentos y seguimiento del equipo.",
   },
   sales: {
     id: "usr-sales-1",
     role: "sales",
     name: "Sofía Morales",
-    title: "Asesor de Ventas",
-    shortLabel: "Ventas",
+    title: "Vendedor",
+    shortLabel: "Vendedor",
     description:
-      "Solo sus leads propios, stock disponible y cotizador blindado (sin costos internos).",
+      "Tus clientes interesados, vehículos disponibles y cotizador en vivo.",
     advisorId: "adv-1",
   },
   finance: {
     id: "usr-finance",
     role: "finance",
     name: "Carolina Peñaloza",
-    title: "Administración, Finanzas y Cobranzas",
-    shortLabel: "Finanzas",
+    title: "Administración y Cobranzas",
+    shortLabel: "Administración",
     description:
-      "Verificación de pagos USD/Bs, cartera de cuotas, morosidad, costos y comisiones.",
+      "Pagos en dólares y moneda local, cuotas por cobrar, gastos y comisiones.",
   },
   pdi: {
     id: "usr-pdi",
     role: "pdi",
     name: "Marcos Villamizar",
-    title: "Logística / Patio y Taller PDI",
-    shortLabel: "Patio / PDI",
+    title: "Patio y Taller",
+    shortLabel: "Patio y Taller",
     description:
-      "Alta por VIN único, checklist pre-entrega PDI y gastos de reacondicionamiento.",
+      "Ingreso por serial de carrocería, revisión de taller y gastos de preparación.",
   },
   legal: {
     id: "usr-legal",
     role: "legal",
     name: "Elena Zambrano",
-    title: "Gestoría / Trámites Legales y Entregas",
-    shortLabel: "Gestoría",
+    title: "Trámites y Entregas",
+    shortLabel: "Trámites",
     description:
-      "Expediente documental legal y emisión del Acta de Entrega tras aprobar 3 barreras.",
+      "Documentos de venta, placas, notaría y acta de entrega al cliente.",
   },
 };
 
 export type BodyType = "SUV" | "Sedán" | "Pickup" | "Compacto";
 
-export type VehicleCondition = "Nuevo" | "Usado-Retoma";
+export type VehicleCondition = "Nuevo" | "Usado (Retoma)";
 
 export type VehicleStatus =
   | "En Tránsito"
-  | "En Alistamiento (PDI)"
+  | "En preparación"
   | "Disponible"
   | "Reservado"
   | "Vendido (En Trámite)"
@@ -109,14 +109,14 @@ export type VehicleStatus =
 
 export const VEHICLE_STATUS_ORDER: VehicleStatus[] = [
   "En Tránsito",
-  "En Alistamiento (PDI)",
+  "En preparación",
   "Disponible",
   "Reservado",
   "Vendido (En Trámite)",
   "Entregado",
 ];
 
-export type ExpenseKind = "Alistamiento PDI" | "Legal" | "Operativo";
+export type ExpenseKind = "Preparación y taller" | "Legal" | "Operativo";
 
 export interface VehicleExpense {
   id: string;
@@ -175,18 +175,18 @@ export interface RoleProjectedVehicle {
 }
 
 export type LeadStage =
-  | "Nuevo Lead"
+  | "Nuevo interesado"
   | "Contactado"
-  | "Visita / Test Drive"
+  | "Visita / Prueba de manejo"
   | "Cotizado"
   | "Reservado"
   | "Cerrado Ganado"
   | "Perdido";
 
 export const LEAD_STAGES: LeadStage[] = [
-  "Nuevo Lead",
+  "Nuevo interesado",
   "Contactado",
-  "Visita / Test Drive",
+  "Visita / Prueba de manejo",
   "Cotizado",
   "Reservado",
   "Cerrado Ganado",
@@ -219,7 +219,7 @@ export interface Lead {
   customerName: string;
   phone: string;
   email: string;
-  source: "Showroom" | "Meta Ads" | "Referido" | "Web";
+  source: "Sala de ventas" | "Redes sociales" | "Referido" | "Web";
   interestedVehicleId: string | null;
   stage: LeadStage;
   lossReason: LossReason | null;
@@ -357,14 +357,14 @@ export interface LegalDossier {
 export type AuditCategory =
   | "Precio"
   | "Descuento"
-  | "Estado Vehículo"
+  | "Vehículo"
   | "Reserva"
-  | "CRM"
+  | "Clientes"
   | "Pago"
   | "Entrega"
   | "Política"
-  | "PDI"
-  | "Gestoría";
+  | "Taller"
+  | "Trámites";
 
 export interface AuditEvent {
   id: string;

@@ -86,14 +86,14 @@ export function createVehicleService(
     condition: VehicleCondition;
     mileageKm: number;
     location: string;
-    initialStatus: "En Tránsito" | "En Alistamiento (PDI)";
+    initialStatus: "En Tránsito" | "En preparación";
     acquisitionCostUsd: string;
     listPriceUsd: string;
     notes: string;
   }
 ): Vehicle {
   if (!canCreateVehicle(actor.role)) {
-    throw new Error("Tu rol no tiene permiso para dar de alta vehículos.");
+    throw new Error("Tu cargo no tiene permiso para agregar vehículos.");
   }
 
   let created: Vehicle | null = null;
@@ -148,12 +148,12 @@ export function createVehicleService(
 
     const audit = makeAudit(
       actor,
-      "Estado Vehículo",
-      "Alta de vehículo con validación VIN",
+      "Vehículo",
+      "Registro de vehículo nuevo en inventario",
       "Vehículo",
       stockCode,
-      "Nuevo registro",
-      `${unit.brand} ${unit.model} · VIN ${unit.vin} (${unit.status})`
+      "Nuevo ingreso",
+      `${unit.brand} ${unit.model} · Serial ${unit.vin} (${unit.status})`
     );
 
     return {
@@ -181,13 +181,13 @@ export function transitionVehicleStatusService(
 
     if (nextStatus === "Disponible" && !canEditPdi(actor.role)) {
       throw new Error(
-        "Solo Logística/PDI, Gerencia o Dirección pueden liberar una unidad como Disponible."
+        "Solo Patio y Taller, Gerencia o Dirección pueden marcar un vehículo como Disponible."
       );
     }
 
     const audit = makeAudit(
       actor,
-      "Estado Vehículo",
+      "Vehículo",
       "Cambio de estado de vehículo",
       "Vehículo",
       vehicle.stockCode,
@@ -293,8 +293,8 @@ export function addVehicleExpenseService(
 
     const audit = makeAudit(
       actor,
-      input.kind === "Alistamiento PDI" ? "PDI" : "Precio",
-      `Gasto cargado a unidad (${input.kind})`,
+      input.kind === "Preparación y taller" ? "Taller" : "Precio",
+      `Gasto cargado al vehículo (${input.kind})`,
       "Vehículo",
       vehicle.stockCode,
       vehicle.brand + " " + vehicle.model,
@@ -315,7 +315,7 @@ export function createLeadService(
     customerName: string;
     phone: string;
     email: string;
-    source: "Showroom" | "Meta Ads" | "Referido" | "Web";
+    source: "Sala de ventas" | "Redes sociales" | "Referido" | "Web";
     interestedVehicleId: string | null;
     advisorId?: string;
     initialNote?: string;
@@ -333,7 +333,7 @@ export function createLeadService(
       email: input.email.trim(),
       source: input.source,
       interestedVehicleId: input.interestedVehicleId,
-      stage: "Nuevo Lead" as const,
+      stage: "Nuevo interesado" as const,
       lossReason: null,
       advisorId,
       lastInteractionAt: now,
@@ -342,7 +342,9 @@ export function createLeadService(
         {
           id: `INT-${Date.now().toString().slice(-5)}`,
           channel: "Sistema" as const,
-          summary: input.initialNote?.trim() || "Lead registrado en embudo comercial.",
+          summary:
+            input.initialNote?.trim() ||
+            "Cliente interesado registrado en seguimiento.",
           actorName: actor.name,
           createdAt: now,
         },
@@ -351,9 +353,9 @@ export function createLeadService(
 
     const audit = makeAudit(
       actor,
-      "CRM",
-      "Alta de nuevo lead",
-      "Lead",
+      "Clientes",
+      "Nuevo cliente interesado registrado",
+      "Cliente",
       leadId,
       "—",
       `${newLead.customerName} (${newLead.source})`
@@ -412,13 +414,13 @@ export function moveLeadStageService(
 
   dmsRepository.update((prev) => {
     const current = prev.leads.find((l) => l.id === leadId);
-    if (!current) throw new Error("Lead no encontrado.");
+    if (!current) throw new Error("Cliente no encontrado.");
 
     const audit = makeAudit(
       actor,
-      "CRM",
-      "Cambio de etapa en embudo",
-      "Lead",
+      "Clientes",
+      "Cambio de etapa del cliente",
+      "Cliente",
       leadId,
       current.stage,
       nextStage === "Perdido" ? `Perdido (${lossReason})` : nextStage
@@ -460,21 +462,21 @@ export function reassignLeadService(
   nextAdvisorId: string
 ): void {
   if (!canReassignLeads(actor.role)) {
-    throw new Error("Solo Gerencia o Dirección pueden reasignar leads.");
+    throw new Error("Solo Gerencia o Dirección pueden reasignar clientes.");
   }
   const advisor = ADVISORS.find((a) => a.id === nextAdvisorId);
-  if (!advisor) throw new Error("Asesor destino no válido.");
+  if (!advisor) throw new Error("Vendedor de destino no válido.");
 
   dmsRepository.update((prev) => {
     const current = prev.leads.find((l) => l.id === leadId);
-    if (!current) throw new Error("Lead no encontrado.");
+    if (!current) throw new Error("Cliente no encontrado.");
     const prevAdv = ADVISORS.find((a) => a.id === current.advisorId)?.name ?? current.advisorId;
 
     const audit = makeAudit(
       actor,
-      "CRM",
-      "Reasignación de lead",
-      "Lead",
+      "Clientes",
+      "Reasignación de vendedor",
+      "Cliente",
       leadId,
       prevAdv,
       advisor.name
@@ -873,8 +875,8 @@ export function closeSaleOperationService(
 
     const audit = makeAudit(
       actor,
-      "Estado Vehículo",
-      "Venta registrada — enviada a Finanzas, PDI y Gestoría",
+      "Vehículo",
+      "Venta registrada — enviada a Administración, Taller y Trámites",
       "Operación",
       opId,
       vehicle.status,
@@ -920,7 +922,7 @@ export function verifyPaymentService(
 ): void {
   if (!canVerifyPayments(actor.role)) {
     throw new Error(
-      "Acceso denegado: Solo Administración/Finanzas o Dirección pueden verificar pagos."
+      "Solo Administración o Dirección pueden confirmar pagos."
     );
   }
   const now = new Date().toISOString();
@@ -980,7 +982,7 @@ export function recordPaymentService(
 ): void {
   if (!canRecordPayments(actor.role)) {
     throw new Error(
-      "Acceso denegado: Solo Administración/Finanzas o Dirección registran pagos en caja."
+      "Solo Administración o Dirección pueden registrar pagos."
     );
   }
 
@@ -1060,13 +1062,13 @@ export function updatePdiChecklistService(
   >
 ): void {
   if (!canEditPdi(actor.role)) {
-    throw new Error("Tu rol no puede modificar checklists de PDI.");
+    throw new Error("Tu cargo no puede modificar la revisión de taller.");
   }
 
   const now = new Date().toISOString();
   dmsRepository.update((prev) => {
     const current = prev.pdiChecklists.find((p) => p.vehicleId === vehicleId);
-    if (!current) throw new Error("Checklist PDI no encontrado.");
+    if (!current) throw new Error("Lista de revisión de taller no encontrada.");
 
     const merged: PdiChecklist = {
       ...current,
@@ -1082,7 +1084,7 @@ export function updatePdiChecklistService(
         merged.roadTest;
       if (!allDone) {
         throw new Error(
-          "No puedes aprobar el PDI hasta completar los 5 puntos de inspección."
+          "Completa primero los 5 puntos de revisión antes de aprobar la preparación."
         );
       }
       merged.approvedByName = actor.name;
@@ -1107,12 +1109,12 @@ export function updatePdiChecklistService(
         ? [
             makeAudit(
               actor,
-              "PDI",
-              "Checklist PDI aprobado",
+              "Taller",
+              "Revisión de taller aprobada",
               "Vehículo",
               vehicleId,
-              "En revisión",
-              "5/5 Aprobado"
+              "En preparación",
+              "5 de 5 listos y aprobados"
             ),
             ...prev.auditLogs,
           ]
@@ -1145,14 +1147,14 @@ export function updateLegalDossierService(
 ): void {
   if (!canEditLegalAndDeliver(actor.role)) {
     throw new Error(
-      "Acceso denegado: Solo Gestoría Legal, Gerencia o Dirección editan trámites legales."
+      "Solo Trámites, Gerencia o Dirección pueden actualizar documentos legales."
     );
   }
 
   const now = new Date().toISOString();
   dmsRepository.update((prev) => {
     const current = prev.legalDossiers.find((l) => l.operationId === operationId);
-    if (!current) throw new Error("Expediente legal no encontrado.");
+    if (!current) throw new Error("Carpeta de trámites no encontrada.");
 
     const updated: LegalDossier = {
       ...current,
@@ -1162,12 +1164,12 @@ export function updateLegalDossierService(
 
     const audit = makeAudit(
       actor,
-      "Gestoría",
-      "Actualización de expediente documental",
+      "Trámites",
+      "Actualización de documentos legales",
       "Operación",
       operationId,
       "Documentos en trámite",
-      `Título/Notaría: ${updated.tituloNotaria ? "Completo" : "Pendiente"} · Placas: ${updated.placas ? "OK" : "Pendiente"}`
+      `Título y notaría: ${updated.tituloNotaria ? "Listo" : "Pendiente"} · Placas: ${updated.placas ? "Listo" : "Pendiente"}`
     );
 
     return {
@@ -1186,7 +1188,7 @@ export function completeVehicleDeliveryService(
 ): void {
   if (!canEditLegalAndDeliver(actor.role)) {
     throw new Error(
-      "Acceso denegado: Solo Gestoría Legal, Gerencia o Dirección pueden emitir el Acta de Entrega."
+      "Solo Trámites, Gerencia o Dirección pueden entregar el vehículo y emitir el acta."
     );
   }
 

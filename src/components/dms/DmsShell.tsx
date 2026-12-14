@@ -9,23 +9,26 @@ import {
   ChevronLeft,
   ChevronRight,
   ClipboardCheck,
-  FileSearch,
-  Kanban,
-  LayoutDashboard,
+  History,
+  Home,
+  MoreHorizontal,
   Pencil,
   RotateCcw,
-  ShieldCheck,
-  UserCheck,
+  Users,
   Wallet,
 } from "lucide-react";
-import { canManagePricingPolicy, canRecordPayments, visibleModulesForRole } from "@/lib/dms/rbac";
+import { SlideOverDrawer } from "@/components/SlideOverDrawer";
+import {
+  canManagePricingPolicy,
+  canRecordPayments,
+  visibleModulesForRole,
+} from "@/lib/dms/rbac";
 import {
   ROLE_PROFILES,
   type DmsModule,
   type UserProfile,
   type UserRole,
 } from "@/lib/dms/types";
-import { NativeDialog } from "@/components/NativeDialog";
 
 interface DmsShellProps {
   dealershipName: string;
@@ -38,7 +41,7 @@ interface DmsShellProps {
   onModuleChange: (mod: DmsModule) => void;
   alertCount: number;
   onUpdateExchangeRate: (rate: string) => void;
-  onResetDemo: () => void;
+  onResetExampleData: () => void;
   children: React.ReactNode;
 }
 
@@ -50,17 +53,21 @@ const MODULE_META: Record<
     icon: React.ComponentType<{ className?: string }>;
   }
 > = {
-  dashboard: { label: "Dashboard", mobileLabel: "Inicio", icon: LayoutDashboard },
-  inventory: { label: "Inventario VIN", mobileLabel: "Stock", icon: Car },
-  crm: { label: "CRM Embudo", mobileLabel: "CRM", icon: Kanban },
+  dashboard: { label: "Inicio", mobileLabel: "Inicio", icon: Home },
+  inventory: { label: "Vehículos", mobileLabel: "Vehículos", icon: Car },
+  crm: { label: "Clientes", mobileLabel: "Clientes", icon: Users },
   quoter: { label: "Cotizador", mobileLabel: "Cotizar", icon: Calculator },
-  finance: { label: "Finanzas y Caja", mobileLabel: "Finanzas", icon: Wallet },
+  finance: { label: "Pagos y Cobranza", mobileLabel: "Pagos", icon: Wallet },
   delivery: {
-    label: "Compuerta Entrega",
+    label: "Taller y Entregas",
     mobileLabel: "Entregas",
     icon: ClipboardCheck,
   },
-  audit: { label: "Auditoría", mobileLabel: "Auditoría", icon: FileSearch },
+  audit: {
+    label: "Historial de cambios",
+    mobileLabel: "Historial",
+    icon: History,
+  },
 };
 
 const ROLE_ORDER: UserRole[] = [
@@ -83,18 +90,30 @@ export function DmsShell({
   onModuleChange,
   alertCount,
   onUpdateExchangeRate,
-  onResetDemo,
+  onResetExampleData,
   children,
 }: DmsShellProps) {
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  // En tablet (768px-1023px) inicia colapsada (solo íconos) y puede expandirse; en PC (1024px+) inicia expandida.
+  const [tabletExpanded, setTabletExpanded] = useState(false);
+  const [desktopCollapsed, setDesktopCollapsed] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
+
   const [editingRate, setEditingRate] = useState(false);
   const [rateDraft, setRateDraft] = useState(exchangeRate);
-  const [confirmResetOpen, setConfirmResetOpen] = useState(false);
 
   const visibleModules = visibleModulesForRole(currentUser.role);
   const canEditRate =
     canManagePricingPolicy(currentUser.role) ||
     canRecordPayments(currentUser.role);
+
+  const hasOverflowModules = visibleModules.length > 5;
+  const mobilePrimaryModules = hasOverflowModules
+    ? visibleModules.slice(0, 4)
+    : visibleModules;
+  const mobileOverflowModules = hasOverflowModules
+    ? visibleModules.slice(4)
+    : [];
+  const isOverflowActive = mobileOverflowModules.includes(activeModule);
 
   const commitRate = () => {
     const parsed = Number(rateDraft);
@@ -106,39 +125,57 @@ export function DmsShell({
     setEditingRate(false);
   };
 
+  const sidebarExpandedClasses = `${
+    tabletExpanded ? "md:block" : "md:hidden"
+  } ${desktopCollapsed ? "lg:hidden" : "lg:block"}`;
+
   return (
-    <div className="min-h-screen flex bg-[#fafafa] text-[#18181b]">
-      {/* Sidebar Colapsable en Desktop */}
+    <div className="min-h-screen flex bg-slate-50 text-slate-900">
+      {/* Barra Lateral (Tablet colapsada por defecto / PC expandida 256px) */}
       <aside
-        className={`no-print hidden lg:flex lg:flex-col lg:sticky lg:top-0 lg:h-screen lg:border-r lg:border-zinc-200 lg:bg-white transition-all duration-200 ${
-          sidebarCollapsed ? "lg:w-20" : "lg:w-64"
-        }`}
+        className={`no-print hidden md:flex md:flex-col md:sticky md:top-0 md:h-screen md:shrink-0 md:border-r md:border-slate-200/90 md:bg-white transition-all duration-200 ${
+          tabletExpanded ? "md:w-64" : "md:w-[76px]"
+        } ${desktopCollapsed ? "lg:w-[76px]" : "lg:w-64"}`}
       >
-        <div className="flex items-center justify-between gap-2 border-b border-zinc-200 px-4 py-4">
+        <div className="flex items-center justify-between gap-2 border-b border-slate-200/80 px-4 py-4">
           <div className="flex items-center gap-2.5 min-w-0">
-            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#18181b] text-white shadow-xs">
-              <Car className="h-5 w-5 text-[#ff8400]" />
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-slate-900 text-white">
+              <Car className="h-4.5 w-4.5" />
             </span>
-            {!sidebarCollapsed && (
-              <div className="min-w-0">
-                <div className="truncate font-display text-sm font-bold text-zinc-900">
-                  Glyph Auto
-                </div>
-                <div className="truncate text-[11px] text-zinc-500">
-                  DMS + CRM Cero Fricción
-                </div>
+            <div className={`min-w-0 ${sidebarExpandedClasses}`}>
+              <div className="truncate font-display text-sm font-bold text-slate-900">
+                {dealershipName}
               </div>
-            )}
+              <div className="truncate text-[11px] text-slate-500">{city}</div>
+            </div>
           </div>
+
+          {/* Botón expandir/colapsar en Tablet */}
           <button
             type="button"
-            onClick={() => setSidebarCollapsed((prev) => !prev)}
+            onClick={() => setTabletExpanded((prev) => !prev)}
             aria-label={
-              sidebarCollapsed ? "Expandir barra lateral" : "Colapsar barra lateral"
+              tabletExpanded ? "Colapsar menú lateral" : "Expandir menú lateral"
             }
-            className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-zinc-200 bg-zinc-50 text-zinc-600 hover:bg-zinc-100"
+            className="hidden md:inline-flex lg:hidden h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100"
           >
-            {sidebarCollapsed ? (
+            {tabletExpanded ? (
+              <ChevronLeft className="h-4 w-4" />
+            ) : (
+              <ChevronRight className="h-4 w-4" />
+            )}
+          </button>
+
+          {/* Botón colapsar/expandir en PC */}
+          <button
+            type="button"
+            onClick={() => setDesktopCollapsed((prev) => !prev)}
+            aria-label={
+              desktopCollapsed ? "Expandir barra lateral" : "Colapsar barra lateral"
+            }
+            className="hidden lg:inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100"
+          >
+            {desktopCollapsed ? (
               <ChevronRight className="h-4 w-4" />
             ) : (
               <ChevronLeft className="h-4 w-4" />
@@ -146,24 +183,21 @@ export function DmsShell({
           </button>
         </div>
 
-        {/* Rol activo en Sidebar */}
-        {!sidebarCollapsed && (
-          <div className="m-3 rounded-xl border border-zinc-200 bg-[#f4f3ef] p-3">
-            <div className="flex items-center gap-2 text-xs font-bold text-zinc-900">
-              <UserCheck className="h-3.5 w-3.5 text-[#ff8400]" />
-              <span className="truncate">{currentUser.name}</span>
-            </div>
-            <div className="mt-0.5 text-[11px] font-semibold text-zinc-700">
-              {currentUser.title}
-            </div>
-            <p className="mt-1 text-[10px] leading-relaxed text-zinc-500">
-              {currentUser.description}
-            </p>
+        {/* Persona activa */}
+        <div className={`m-3 rounded-xl border border-slate-200/80 bg-slate-50 p-3 ${sidebarExpandedClasses}`}>
+          <div className="truncate text-xs font-bold text-slate-900">
+            {currentUser.name}
           </div>
-        )}
+          <div className="mt-0.5 text-[11px] font-semibold text-blue-900">
+            {currentUser.title}
+          </div>
+          <p className="mt-1 text-[11px] leading-relaxed text-slate-500">
+            {currentUser.description}
+          </p>
+        </div>
 
-        {/* Navegación Sidebar */}
-        <nav aria-label="Módulos DMS" className="flex-1 space-y-1 px-2.5 py-2">
+        {/* Navegación lateral */}
+        <nav aria-label="Menú principal" className="flex-1 space-y-1 px-3 py-3 overflow-y-auto">
           {visibleModules.map((mod) => {
             const meta = MODULE_META[mod];
             const Icon = meta.icon;
@@ -174,193 +208,174 @@ export function DmsShell({
                 type="button"
                 onClick={() => onModuleChange(mod)}
                 aria-current={active ? "page" : undefined}
-                title={sidebarCollapsed ? meta.label : undefined}
-                className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-xs font-semibold transition-colors ${
-                  sidebarCollapsed ? "justify-center" : ""
-                } ${
+                title={meta.label}
+                className={`flex min-h-[44px] w-full items-center gap-3 rounded-xl px-3 py-2.5 text-xs font-semibold transition-colors ${
+                  !tabletExpanded ? "md:justify-center" : "md:justify-start"
+                } ${desktopCollapsed ? "lg:justify-center" : "lg:justify-start"} ${
                   active
-                    ? "bg-[#18181b] text-white shadow-xs"
-                    : "text-zinc-700 hover:bg-[#f4f3ef] hover:text-zinc-900"
+                    ? "bg-slate-900 text-white"
+                    : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
                 }`}
               >
                 <Icon
                   className={`h-4 w-4 shrink-0 ${
-                    active ? "text-[#ff8400]" : "text-zinc-500"
+                    active ? "text-white" : "text-slate-500"
                   }`}
                 />
-                {!sidebarCollapsed && <span className="truncate">{meta.label}</span>}
+                <span className={`truncate ${sidebarExpandedClasses}`}>
+                  {meta.label}
+                </span>
               </button>
             );
           })}
         </nav>
 
-        {!sidebarCollapsed && (
-          <div className="border-t border-zinc-200 p-3">
-            <button
-              type="button"
-              onClick={() => setConfirmResetOpen(true)}
-              className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-zinc-200 bg-white px-3 py-2 text-xs font-semibold text-zinc-700 hover:bg-zinc-100"
-            >
-              <RotateCcw className="h-3.5 w-3.5" />
-              <span>Restaurar Demo</span>
-            </button>
-          </div>
-        )}
+        <div className={`border-t border-slate-200/80 p-3 ${sidebarExpandedClasses}`}>
+          <button
+            type="button"
+            onClick={onResetExampleData}
+            className="flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-[11px] font-medium text-slate-500 hover:bg-slate-50 hover:text-slate-800"
+          >
+            <RotateCcw className="h-3.5 w-3.5" />
+            <span>Restaurar datos de ejemplo</span>
+          </button>
+        </div>
       </aside>
 
-      {/* Contenido Principal */}
+      {/* Área Principal */}
       <div className="flex-1 flex flex-col min-w-0">
-        {/* Topbar + Demo Role Switcher */}
-        <header className="no-print sticky top-0 z-30 border-b border-zinc-200 bg-white/95 backdrop-blur">
-          <div className="mx-auto max-w-7xl px-4 py-3 space-y-2.5">
-            <div className="flex flex-wrap items-center justify-between gap-2.5">
-              <div className="flex items-center gap-2.5 min-w-0">
-                <span className="flex lg:hidden h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#18181b] text-white">
-                  <Car className="h-4 w-4 text-[#ff8400]" />
-                </span>
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <span className="truncate font-display text-sm font-bold text-zinc-900 sm:text-base">
-                      {dealershipName}
-                    </span>
-                    <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-800">
-                      <ShieldCheck className="h-3 w-3" />
-                      <span>Demo RBAC Local</span>
-                    </span>
-                  </div>
-                  <p className="hidden sm:block text-[11px] text-zinc-500">
-                    {city} · Rol activo: <strong>{currentUser.title}</strong> ({currentUser.name})
-                  </p>
+        {/* Barra Superior Despejada */}
+        <header className="no-print sticky top-0 z-30 border-b border-slate-200/80 bg-white/95 backdrop-blur">
+          <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2 px-4 py-2.5">
+            {/* Identidad compacta en móvil (en tablet/PC ya va en el menú lateral) */}
+            <div className="flex items-center gap-2.5 min-w-0">
+              <span className="flex md:hidden h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-slate-900 text-white">
+                <Car className="h-4 w-4" />
+              </span>
+              <div className="min-w-0">
+                <div className="truncate font-display text-sm font-bold text-slate-900 md:text-base">
+                  {MODULE_META[activeModule].label}
                 </div>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2">
-                {/* Tasa del día */}
-                {editingRate ? (
-                  <div className="inline-flex items-center gap-1 rounded-xl border border-[#ff8400] bg-amber-50 px-2.5 py-1">
-                    <span className="text-[11px] font-semibold text-zinc-600">
-                      Tasa:
-                    </span>
-                    <input
-                      type="number"
-                      step="0.01"
-                      min="0.01"
-                      aria-label="Tasa de cambio local por USD"
-                      value={rateDraft}
-                      onChange={(e) => setRateDraft(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter") commitRate();
-                        if (e.key === "Escape") {
-                          setRateDraft(exchangeRate);
-                          setEditingRate(false);
-                        }
-                      }}
-                      className="w-20 rounded-md border border-zinc-300 bg-white px-1.5 py-0.5 font-mono text-xs font-semibold tabular-nums"
-                    />
-                    <button
-                      type="button"
-                      onClick={commitRate}
-                      aria-label="Guardar tasa"
-                      className="inline-flex h-6 w-6 items-center justify-center rounded-md bg-[#18181b] text-white"
-                    >
-                      <Check className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                ) : (
-                  <button
-                    type="button"
-                    disabled={!canEditRate}
-                    onClick={() => {
-                      if (!canEditRate) return;
-                      setRateDraft(exchangeRate);
-                      setEditingRate(true);
-                    }}
-                    title={
-                      canEditRate
-                        ? "Editar tasa de cambio del día"
-                        : "Solo Finanzas, Gerencia o Dirección editan la tasa"
-                    }
-                    className={`inline-flex items-center gap-1.5 rounded-xl border border-zinc-200 bg-[#f4f3ef] px-2.5 py-1.5 text-xs font-semibold text-zinc-800 ${
-                      canEditRate ? "hover:border-zinc-300" : "opacity-80 cursor-default"
-                    }`}
-                  >
-                    <span className="text-zinc-500">Tasa</span>
-                    <span className="font-mono font-bold tabular-nums text-zinc-900">
-                      {exchangeRate} {currencyLabel}/$
-                    </span>
-                    {canEditRate && <Pencil className="h-3 w-3 text-zinc-400" />}
-                  </button>
-                )}
-
-                <button
-                  type="button"
-                  onClick={() => onModuleChange("dashboard")}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-zinc-800 hover:bg-zinc-50"
-                >
-                  <Bell
-                    className={`h-3.5 w-3.5 ${
-                      alertCount > 0 ? "text-red-600" : "text-zinc-400"
-                    }`}
-                  />
-                  <span className="tabular-nums">{alertCount} alertas</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setConfirmResetOpen(true)}
-                  className="lg:hidden inline-flex items-center gap-1 rounded-xl border border-zinc-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-zinc-700"
-                  aria-label="Restaurar datos demo"
-                >
-                  <RotateCcw className="h-3.5 w-3.5" />
-                </button>
+                <p className="truncate text-[11px] text-slate-500">
+                  <span className="md:hidden">{dealershipName} · </span>
+                  {currentUser.name} ({currentUser.shortLabel})
+                </p>
               </div>
             </div>
 
-            {/* Selector de Rol Interactivo (Demo Switcher) */}
-            <div className="flex flex-wrap items-center gap-1.5 pb-0.5">
-              <span className="shrink-0 text-[10px] font-bold uppercase tracking-wide text-zinc-400 sm:text-[11px]">
-                Rol Demo:
-              </span>
-              {ROLE_ORDER.map((roleKey) => {
-                const prof = ROLE_PROFILES[roleKey];
-                const isSelected = currentUser.role === roleKey;
-                return (
+            {/* Controles derechos: Tasa + Alertas + "Ver como:" */}
+            <div className="flex items-center gap-2">
+              {editingRate ? (
+                <div className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-blue-700 bg-blue-50 px-2.5">
+                  <span className="text-[11px] font-semibold text-slate-700">
+                    Tasa:
+                  </span>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0.01"
+                    aria-label="Tasa de cambio del día"
+                    value={rateDraft}
+                    onChange={(e) => setRateDraft(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") commitRate();
+                      if (e.key === "Escape") {
+                        setRateDraft(exchangeRate);
+                        setEditingRate(false);
+                      }
+                    }}
+                    className="w-16 rounded-lg border border-slate-300 bg-white px-2 py-1 font-mono text-xs font-semibold tabular-nums"
+                  />
                   <button
-                    key={roleKey}
                     type="button"
-                    onClick={() => onRoleChange(roleKey)}
-                    aria-pressed={isSelected}
-                    className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-xl px-2.5 py-1 text-[11px] font-semibold transition-colors sm:px-3 sm:py-1.5 sm:text-xs ${
-                      isSelected
-                        ? "bg-[#ff8400] text-zinc-950 shadow-xs"
-                        : "bg-[#f4f3ef] text-zinc-700 hover:bg-zinc-200/70"
-                    }`}
+                    onClick={commitRate}
+                    aria-label="Guardar tasa"
+                    className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-slate-900 text-white"
                   >
-                    <span>{prof.shortLabel}</span>
-                    {isSelected && (
-                      <span className="hidden md:inline text-[10px] font-normal text-zinc-800">
-                        · {prof.name.split(" ")[0]}
-                      </span>
-                    )}
+                    <Check className="h-3.5 w-3.5" />
                   </button>
-                );
-              })}
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  disabled={!canEditRate}
+                  onClick={() => {
+                    if (!canEditRate) return;
+                    setRateDraft(exchangeRate);
+                    setEditingRate(true);
+                  }}
+                  title={
+                    canEditRate
+                      ? "Cambiar tasa del día"
+                      : "Solo Administración, Gerencia o Dirección editan la tasa"
+                  }
+                  className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-2.5 text-xs font-semibold text-slate-700 ${
+                    canEditRate ? "hover:bg-slate-100" : "cursor-default opacity-80"
+                  }`}
+                >
+                  <span className="hidden sm:inline text-slate-500">Tasa</span>
+                  <span className="font-mono font-bold tabular-nums text-slate-900">
+                    {exchangeRate} {currencyLabel}
+                  </span>
+                  {canEditRate && <Pencil className="h-3 w-3 text-slate-400" />}
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => onModuleChange("dashboard")}
+                aria-label={`${alertCount} alertas pendientes`}
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                <Bell
+                  className={`h-4 w-4 ${
+                    alertCount > 0 ? "text-amber-600" : "text-slate-400"
+                  }`}
+                />
+                <span className="tabular-nums">{alertCount}</span>
+                <span className="hidden sm:inline">alertas</span>
+              </button>
+
+              <label className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-2.5 text-xs">
+                <span className="hidden md:inline font-medium text-slate-500">
+                  Ver como:
+                </span>
+                <select
+                  aria-label="Ver como"
+                  value={currentUser.role}
+                  onChange={(e) => onRoleChange(e.target.value as UserRole)}
+                  className="bg-transparent font-semibold text-slate-900 focus:outline-none py-1 pr-1 max-w-[110px] sm:max-w-none"
+                >
+                  {ROLE_ORDER.map((roleKey) => {
+                    const prof = ROLE_PROFILES[roleKey];
+                    return (
+                      <option key={roleKey} value={roleKey}>
+                        {prof.shortLabel}
+                      </option>
+                    );
+                  })}
+                </select>
+              </label>
             </div>
           </div>
         </header>
 
-        <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-5 pb-24 lg:pb-8">
+        <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-5 pb-28 md:pb-8">
           {children}
         </main>
       </div>
 
-      {/* Barra Inferior Fija en Móvil */}
+      {/* Barra Inferior Fija en Celular (<768px): máximo 5 botones claros */}
       <nav
         aria-label="Navegación móvil"
-        className="no-print fixed bottom-0 inset-x-0 z-30 border-t border-zinc-200 bg-white/95 backdrop-blur lg:hidden"
+        className="no-print fixed bottom-0 inset-x-0 z-30 border-t border-slate-200 bg-white/95 backdrop-blur md:hidden"
       >
-        <div className="grid auto-cols-fr grid-flow-col items-center px-1 py-1">
-          {visibleModules.map((mod) => {
+        <div
+          className={`grid items-center px-1 py-1.5 ${
+            hasOverflowModules ? "grid-cols-5" : "auto-cols-fr grid-flow-col"
+          }`}
+        >
+          {mobilePrimaryModules.map((mod) => {
             const meta = MODULE_META[mod];
             const Icon = meta.icon;
             const active = activeModule === mod;
@@ -370,54 +385,91 @@ export function DmsShell({
                 type="button"
                 onClick={() => onModuleChange(mod)}
                 aria-current={active ? "page" : undefined}
-                className={`flex min-w-0 flex-col items-center gap-0.5 rounded-lg px-0.5 py-1 text-[9px] font-semibold transition-colors ${
-                  active ? "text-zinc-950" : "text-zinc-500"
+                className={`flex min-h-[48px] flex-col items-center justify-center gap-0.5 rounded-xl px-1 text-[10px] font-semibold transition-colors ${
+                  active ? "text-slate-900" : "text-slate-500"
                 }`}
               >
                 <span
-                  className={`flex h-6 w-8 items-center justify-center rounded-lg ${
-                    active ? "bg-[#ff8400] text-zinc-950" : "bg-transparent"
+                  className={`flex h-7 w-10 items-center justify-center rounded-xl transition-colors ${
+                    active ? "bg-slate-900 text-white" : "bg-transparent"
                   }`}
                 >
-                  <Icon className="h-3.5 w-3.5" />
+                  <Icon className="h-4 w-4" />
                 </span>
-                <span className="w-full truncate text-center">
-                  {meta.mobileLabel}
-                </span>
+                <span className="truncate">{meta.mobileLabel}</span>
               </button>
             );
           })}
+
+          {hasOverflowModules && (
+            <button
+              type="button"
+              onClick={() => setMoreOpen(true)}
+              aria-expanded={moreOpen}
+              className={`flex min-h-[48px] flex-col items-center justify-center gap-0.5 rounded-xl px-1 text-[10px] font-semibold transition-colors ${
+                isOverflowActive ? "text-slate-900" : "text-slate-500"
+              }`}
+            >
+              <span
+                className={`flex h-7 w-10 items-center justify-center rounded-xl transition-colors ${
+                  isOverflowActive ? "bg-slate-900 text-white" : "bg-transparent"
+                }`}
+              >
+                <MoreHorizontal className="h-4 w-4" />
+              </span>
+              <span>Más</span>
+            </button>
+          )}
         </div>
       </nav>
 
-      <NativeDialog
-        open={confirmResetOpen}
-        onClose={() => setConfirmResetOpen(false)}
-        title="¿Restaurar datos semilla del Demo?"
-        subtitle="Volverás al estado inicial con 12 vehículos, 10 leads, 3 financiamientos, 2 descuentos pendientes y la compuerta de entrega lista para probar."
-        maxWidthClass="max-w-md"
+      {/* Menú secundario "Más" en Celular */}
+      <SlideOverDrawer
+        open={moreOpen}
+        onClose={() => setMoreOpen(false)}
+        title="Más secciones"
+        subtitle={`${currentUser.name} · ${currentUser.title}`}
       >
-        <div className="flex justify-end gap-2">
-          <button
-            type="button"
-            autoFocus
-            onClick={() => setConfirmResetOpen(false)}
-            className="rounded-xl border border-zinc-300 px-4 py-2 text-xs font-semibold text-zinc-700"
-          >
-            Cancelar
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              onResetDemo();
-              setConfirmResetOpen(false);
-            }}
-            className="rounded-xl bg-red-600 px-4 py-2 text-xs font-bold text-white hover:bg-red-700"
-          >
-            Restaurar Ahora
-          </button>
+        <div className="space-y-2.5">
+          {mobileOverflowModules.map((mod) => {
+            const meta = MODULE_META[mod];
+            const Icon = meta.icon;
+            const active = activeModule === mod;
+            return (
+              <button
+                key={mod}
+                type="button"
+                onClick={() => {
+                  onModuleChange(mod);
+                  setMoreOpen(false);
+                }}
+                className={`flex min-h-[52px] w-full items-center gap-3 rounded-2xl border px-4 py-3 text-left text-sm font-semibold transition-colors ${
+                  active
+                    ? "border-slate-900 bg-slate-900 text-white"
+                    : "border-slate-200 bg-white text-slate-800 hover:bg-slate-50"
+                }`}
+              >
+                <Icon className="h-5 w-5 shrink-0" />
+                <span>{meta.label}</span>
+              </button>
+            );
+          })}
+
+          <div className="pt-4 border-t border-slate-200">
+            <button
+              type="button"
+              onClick={() => {
+                setMoreOpen(false);
+                onResetExampleData();
+              }}
+              className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-2xl border border-slate-200 bg-slate-50 px-4 text-xs font-semibold text-slate-600 hover:bg-slate-100"
+            >
+              <RotateCcw className="h-4 w-4" />
+              <span>Restaurar datos de ejemplo</span>
+            </button>
+          </div>
         </div>
-      </NativeDialog>
+      </SlideOverDrawer>
     </div>
   );
 }

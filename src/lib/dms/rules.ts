@@ -16,9 +16,9 @@ import type {
 } from "./types";
 
 export const ALLOWED_VEHICLE_TRANSITIONS: Record<VehicleStatus, VehicleStatus[]> = {
-  "En Tránsito": ["En Alistamiento (PDI)"],
-  "En Alistamiento (PDI)": ["Disponible"],
-  Disponible: ["Reservado", "En Alistamiento (PDI)"],
+  "En Tránsito": ["En preparación"],
+  "En preparación": ["Disponible"],
+  Disponible: ["Reservado", "En preparación"],
   Reservado: ["Disponible", "Vendido (En Trámite)"],
   "Vendido (En Trámite)": ["Entregado"],
   Entregado: [],
@@ -44,14 +44,16 @@ export function assertUniqueVin(
 ): void {
   const normalized = vin.trim().toUpperCase();
   if (normalized.length < 6) {
-    throw new Error("El VIN / Serial de Chasis debe tener al menos 6 caracteres.");
+    throw new Error(
+      "El serial de carrocería (VIN) debe tener al menos 6 caracteres."
+    );
   }
   const conflict = vehicles.find(
     (v) => v.id !== ignoreVehicleId && v.vin.trim().toUpperCase() === normalized
   );
   if (conflict) {
     throw new Error(
-      `Regla anti-error (Integridad VIN): Ya existe el vehículo ${conflict.stockCode} (${conflict.brand} ${conflict.model}) registrado con el VIN ${normalized}.`
+      `Este serial de carrocería (VIN) ya está registrado en ${conflict.stockCode} (${conflict.brand} ${conflict.model}). Verifica el número antes de guardarlo.`
     );
   }
 }
@@ -91,12 +93,12 @@ export function getLeadInactivityHours(lead: Lead, referenceNowIso: string): num
 export function assertCanReserveVehicle(vehicle: Vehicle): void {
   if (vehicle.status === "Reservado") {
     throw new Error(
-      `Doble venta bloqueada: Esta unidad ya está reservada por ${vehicle.reservedByName ?? "otro asesor"} hasta ${vehicle.reservedUntil?.slice(0, 16).replace("T", " ") ?? "vencer plazo"}.`
+      `No se puede apartar este carro: ya fue reservado por ${vehicle.reservedByName ?? "otro vendedor"} hasta el ${vehicle.reservedUntil?.slice(0, 16).replace("T", " ") ?? "vencer el plazo"}.`
     );
   }
   if (vehicle.status !== "Disponible") {
     throw new Error(
-      `No se puede reservar: la unidad está en estado "${vehicle.status}". Solo se reservan vehículos "Disponible".`
+      `Este vehículo aún no se puede apartar porque está "${vehicle.status}". Solo se apartan carros disponibles.`
     );
   }
 }
@@ -111,13 +113,13 @@ export function assertCanCloseSale(
     const isManagerOrOwner = actorRole === "owner" || actorRole === "manager";
     if (!isManagerOrOwner && vehicle.reservedByAdvisorId !== actorAdvisorId) {
       throw new Error(
-        `Doble venta bloqueada: Esta unidad está reservada exclusivamente por ${vehicle.reservedByName ?? "otro asesor"}.`
+        `No se puede vender este carro: está apartado por ${vehicle.reservedByName ?? "otro vendedor"}.`
       );
     }
     return;
   }
   throw new Error(
-    `Operación bloqueada: la unidad está en "${vehicle.status}" y no puede cerrarse como venta nueva.`
+    `Este vehículo está "${vehicle.status}" y no admite una venta nueva.`
   );
 }
 
@@ -139,7 +141,7 @@ export function assertDiscountAuthorized(params: {
     return;
   }
   throw new Error(
-    `Descuento bloqueado: ${pct.toFixed(1)}% supera el tope autorizado de ${maxAllowed.toFixed(1)}%. Envía una solicitud de aprobación a Gerencia o Dirección.`
+    `El descuento del ${pct.toFixed(1)}% supera el máximo permitido (${maxAllowed.toFixed(1)}%). Envía la solicitud para aprobación de Gerencia.`
   );
 }
 
@@ -149,7 +151,7 @@ export function assertLossReason(
 ): void {
   if (stage === "Perdido" && !reason) {
     throw new Error(
-      "Regla CRM: Para cerrar un lead como Perdido debes seleccionar un motivo obligatorio."
+      "Para cerrar este cliente como Perdido, selecciona primero el motivo."
     );
   }
 }
@@ -204,17 +206,17 @@ export function evaluateDeliveryGate(
   const blockers: string[] = [];
   if (!financeOk) {
     blockers.push(
-      `Entrega bloqueada: Administración aún no verifica el 100% del pago ${operation.paymentMode === "Contado" ? "de contado" : "de la inicial"} ($${round2(verifiedTotal)} verificado de $${round2(required)}).`
+      `Aún no se puede entregar este carro: falta confirmar el pago completo ${operation.paymentMode === "Contado" ? "de contado" : "de la inicial"} en Administración ($${round2(verifiedTotal)} confirmado de $${round2(required)}).`
     );
   }
   if (!pdiOk) {
     blockers.push(
-      `Entrega bloqueada: Taller/Patio (PDI) tiene pendiente completar (${pdiCompletedCount}/5) o aprobar el alistamiento pre-entrega.`
+      `Aún no se puede entregar este carro: falta completar (${pdiCompletedCount} de 5) y aprobar la revisión de taller.`
     );
   }
   if (!legalOk) {
     blockers.push(
-      `Entrega bloqueada: Gestoría aún tiene pendiente: ${legalMissingLabels.join(", ")}.`
+      `Aún no se puede entregar este carro: faltan documentos por completar (${legalMissingLabels.join(", ")}).`
     );
   }
 

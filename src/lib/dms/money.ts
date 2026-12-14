@@ -20,10 +20,11 @@ export function round2(value: Decimal.Value): string {
 
 export function formatUsd(value: string | number | undefined | null): string {
   const num = Number(round2(toDecimal(value)));
+  const hasCents = Math.round(num * 100) % 100 !== 0;
   return new Intl.NumberFormat("en-US", {
     style: "currency",
     currency: "USD",
-    minimumFractionDigits: 2,
+    minimumFractionDigits: hasCents ? 2 : 0,
     maximumFractionDigits: 2,
   }).format(num);
 }
@@ -71,7 +72,7 @@ export function calcVehicleFinancials(
   for (const exp of expenses) {
     if (exp.vehicleId !== vehicle.id) continue;
     const amt = toDecimal(exp.amountUsd);
-    if (exp.kind === "Alistamiento PDI") {
+    if (exp.kind === "Preparación y taller") {
       pdiSum = pdiSum.plus(amt);
     } else {
       legalOpsSum = legalOpsSum.plus(amt);

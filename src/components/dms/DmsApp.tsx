@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { AlertCircle, CheckCircle2, X } from "lucide-react";
+import { NativeDialog } from "@/components/NativeDialog";
 import { visibleModulesForRole } from "@/lib/dms/rbac";
 import { dmsRepository } from "@/lib/dms/repository";
 import {
@@ -49,6 +50,7 @@ export function DmsApp() {
     null
   );
   const [toast, setToast] = useState<ToastState | null>(null);
+  const [confirmResetOpen, setConfirmResetOpen] = useState(false);
 
   const currentUser = ROLE_PROFILES[role];
   const visibleModules = useMemo(() => visibleModulesForRole(role), [role]);
@@ -71,12 +73,8 @@ export function DmsApp() {
   const alertCount = useMemo(() => {
     let count = 0;
 
-    // 1. Leads > 24h sin seguimiento
     for (const lead of state.leads) {
-      if (
-        lead.stage === "Cerrado Ganado" ||
-        lead.stage === "Perdido"
-      ) {
+      if (lead.stage === "Cerrado Ganado" || lead.stage === "Perdido") {
         continue;
       }
       if (
@@ -94,7 +92,6 @@ export function DmsApp() {
       }
     }
 
-    // 2. Vehículos envejecidos >= 45 días en patio
     if (role === "owner" || role === "manager" || role === "pdi") {
       for (const v of state.vehicles) {
         const age = getPatioAgeDays(v, state.referenceNowIso);
@@ -104,14 +101,12 @@ export function DmsApp() {
       }
     }
 
-    // 3. Solicitudes de descuento pendientes
     if (role === "owner" || role === "manager") {
       count += state.discountRequests.filter(
         (d) => d.status === "Pendiente"
       ).length;
     }
 
-    // 4. Cuotas vencidas + pagos por verificar
     if (role === "owner" || role === "manager" || role === "finance") {
       count += state.installments.filter((i) => i.status === "Vencida").length;
       count += state.payments.filter(
@@ -119,7 +114,6 @@ export function DmsApp() {
       ).length;
     }
 
-    // 5. Trámites pendientes de entrega
     if (role === "legal") {
       count += state.vehicles.filter(
         (v) => v.status === "Vendido (En Trámite)"
@@ -144,7 +138,7 @@ export function DmsApp() {
     if (!nextAllowed.includes(activeModule)) {
       setSelectedModule("dashboard");
     }
-    notify(`Rol activo: ${ROLE_PROFILES[nextRole].title}`);
+    notify(`Ahora ves el sistema como: ${ROLE_PROFILES[nextRole].title}.`);
   };
 
   const handleModuleChange = (mod: DmsModule) => {
@@ -180,17 +174,18 @@ export function DmsApp() {
       );
     } catch (err) {
       notify(
-        err instanceof Error ? err.message : "No se pudo actualizar la tasa.",
+        err instanceof Error ? err.message : "No se pudo cambiar la tasa.",
         true
       );
     }
   };
 
-  const handleResetDemo = () => {
+  const confirmResetExampleData = () => {
     resetDmsDemoService();
     setPreselectedVehicleId(null);
     setPreselectedLeadId(null);
-    notify("Datos semilla del concesionario restaurados.");
+    setConfirmResetOpen(false);
+    notify("Se restauraron los datos de ejemplo.");
   };
 
   return (
@@ -206,7 +201,7 @@ export function DmsApp() {
         onModuleChange={handleModuleChange}
         alertCount={alertCount}
         onUpdateExchangeRate={handleUpdateExchangeRate}
-        onResetDemo={handleResetDemo}
+        onResetExampleData={() => setConfirmResetOpen(true)}
       >
         {activeModule === "dashboard" && (
           <DashboardView
@@ -252,6 +247,7 @@ export function DmsApp() {
             state={state}
             currentUser={currentUser}
             onNotify={notify}
+            onRequestResetExampleData={() => setConfirmResetOpen(true)}
           />
         )}
 
@@ -263,23 +259,43 @@ export function DmsApp() {
           />
         )}
 
-        {activeModule === "audit" && (
-          <AuditView
-            state={state}
-            currentUser={currentUser}
-            onNotify={notify}
-          />
-        )}
+        {activeModule === "audit" && <AuditView state={state} />}
       </DmsShell>
+
+      <NativeDialog
+        open={confirmResetOpen}
+        onClose={() => setConfirmResetOpen(false)}
+        title="¿Restaurar los datos de ejemplo?"
+        subtitle="Volverás a la información inicial con los 12 vehículos y clientes de prueba."
+        maxWidthClass="md:max-w-md"
+      >
+        <div className="flex justify-end gap-2">
+          <button
+            type="button"
+            autoFocus
+            onClick={() => setConfirmResetOpen(false)}
+            className="min-h-[44px] rounded-xl border border-slate-300 px-4 text-xs font-semibold text-slate-700"
+          >
+            Cancelar
+          </button>
+          <button
+            type="button"
+            onClick={confirmResetExampleData}
+            className="min-h-[44px] rounded-xl bg-slate-900 px-4 text-xs font-semibold text-white hover:bg-slate-800"
+          >
+            Restaurar datos de ejemplo
+          </button>
+        </div>
+      </NativeDialog>
 
       {toast && (
         <div
           role="status"
           aria-live="polite"
-          className={`print:hidden fixed right-4 bottom-20 z-50 flex max-w-md items-center gap-2.5 rounded-xl border px-3.5 py-2.5 text-xs font-semibold shadow-lg lg:bottom-5 ${
+          className={`print:hidden fixed right-4 bottom-24 z-50 flex max-w-md items-center gap-2.5 rounded-xl border px-3.5 py-2.5 text-xs font-semibold shadow-lg md:bottom-5 ${
             toast.isErr
               ? "border-rose-300 bg-rose-50 text-rose-900"
-              : "border-zinc-800 bg-zinc-900 text-white"
+              : "border-slate-800 bg-slate-900 text-white"
           }`}
         >
           {toast.isErr ? (
@@ -290,9 +306,9 @@ export function DmsApp() {
           <span className="flex-1">{toast.message}</span>
           <button
             type="button"
-            aria-label="Cerrar notificación"
+            aria-label="Cerrar aviso"
             onClick={() => setToast(null)}
-            className="rounded p-0.5 opacity-70 hover:opacity-100"
+            className="rounded p-1 opacity-75 hover:opacity-100"
           >
             <X className="h-3.5 w-3.5" />
           </button>
