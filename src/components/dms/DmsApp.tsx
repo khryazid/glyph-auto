@@ -1,0 +1,303 @@
+"use client";
+
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { AlertCircle, CheckCircle2, X } from "lucide-react";
+import { visibleModulesForRole } from "@/lib/dms/rbac";
+import { dmsRepository } from "@/lib/dms/repository";
+import {
+  getAgingAlertLevel,
+  getLeadInactivityHours,
+  getPatioAgeDays,
+} from "@/lib/dms/rules";
+import {
+  resetDmsDemoService,
+  updatePricingPolicyService,
+} from "@/lib/dms/service";
+import {
+  ROLE_PROFILES,
+  type DmsModule,
+  type UserRole,
+} from "@/lib/dms/types";
+import { AuditView } from "./AuditView";
+import { CrmView } from "./CrmView";
+import { DashboardView } from "./DashboardView";
+import { DeliveryGateView } from "./DeliveryGateView";
+import { DmsShell } from "./DmsShell";
+import { FinanceView } from "./FinanceView";
+import { InventoryView } from "./InventoryView";
+import { QuoterView } from "./QuoterView";
+
+interface ToastState {
+  id: number;
+  message: string;
+  isErr: boolean;
+}
+
+export function DmsApp() {
+  const state = useSyncExternalStore(
+    dmsRepository.subscribe,
+    dmsRepository.getSnapshot,
+    dmsRepository.getServerSnapshot
+  );
+
+  const [role, setRole] = useState<UserRole>("owner");
+  const [selectedModule, setSelectedModule] = useState<DmsModule>("dashboard");
+  const [preselectedVehicleId, setPreselectedVehicleId] = useState<
+    string | null
+  >(null);
+  const [preselectedLeadId, setPreselectedLeadId] = useState<string | null>(
+    null
+  );
+  const [toast, setToast] = useState<ToastState | null>(null);
+
+  const currentUser = ROLE_PROFILES[role];
+  const visibleModules = useMemo(() => visibleModulesForRole(role), [role]);
+  const activeModule: DmsModule = visibleModules.includes(selectedModule)
+    ? selectedModule
+    : "dashboard";
+
+  useEffect(() => {
+    if (!toast) return;
+    const timer = window.setTimeout(() => {
+      setToast((prev) => (prev?.id === toast.id ? null : prev));
+    }, 4500);
+    return () => window.clearTimeout(timer);
+  }, [toast]);
+
+  const notify = (message: string, isErr = false) => {
+    setToast({ id: Date.now(), message, isErr });
+  };
+
+  const alertCount = useMemo(() => {
+    let count = 0;
+
+    // 1. Leads > 24h sin seguimiento
+    for (const lead of state.leads) {
+      if (
+        lead.stage === "Cerrado Ganado" ||
+        lead.stage === "Perdido"
+      ) {
+        continue;
+      }
+      if (
+        role === "sales" &&
+        currentUser.advisorId &&
+        lead.advisorId !== currentUser.advisorId
+      ) {
+        continue;
+      }
+      if (
+        (role === "owner" || role === "manager" || role === "sales") &&
+        getLeadInactivityHours(lead, state.referenceNowIso) >= 24
+      ) {
+        count += 1;
+      }
+    }
+
+    // 2. Vehículos envejecidos >= 45 días en patio
+    if (role === "owner" || role === "manager" || role === "pdi") {
+      for (const v of state.vehicles) {
+        const age = getPatioAgeDays(v, state.referenceNowIso);
+        if (getAgingAlertLevel(v, age) !== "none") {
+          count += 1;
+        }
+      }
+    }
+
+    // 3. Solicitudes de descuento pendientes
+    if (role === "owner" || role === "manager") {
+      count += state.discountRequests.filter(
+        (d) => d.status === "Pendiente"
+      ).length;
+    }
+
+    // 4. Cuotas vencidas + pagos por verificar
+    if (role === "owner" || role === "manager" || role === "finance") {
+      count += state.installments.filter((i) => i.status === "Vencida").length;
+      count += state.payments.filter(
+        (p) => p.status === "Pendiente de Verificación"
+      ).length;
+    }
+
+    // 5. Trámites pendientes de entrega
+    if (role === "legal") {
+      count += state.vehicles.filter(
+        (v) => v.status === "Vendido (En Trámite)"
+      ).length;
+    }
+
+    return count;
+  }, [
+    currentUser.advisorId,
+    role,
+    state.discountRequests,
+    state.installments,
+    state.leads,
+    state.payments,
+    state.referenceNowIso,
+    state.vehicles,
+  ]);
+
+  const handleRoleChange = (nextRole: UserRole) => {
+    setRole(nextRole);
+    const nextAllowed = visibleModulesForRole(nextRole);
+    if (!nextAllowed.includes(activeModule)) {
+      setSelectedModule("dashboard");
+    }
+    notify(`Rol activo: ${ROLE_PROFILES[nextRole].title}`);
+  };
+
+  const handleModuleChange = (mod: DmsModule) => {
+    if (mod !== "quoter") {
+      setPreselectedVehicleId(null);
+      setPreselectedLeadId(null);
+    }
+    setSelectedModule(mod);
+  };
+
+  const handleGoToQuoterFromInventory = (vehicleId: string) => {
+    setPreselectedVehicleId(vehicleId);
+    setPreselectedLeadId(null);
+    setSelectedModule("quoter");
+  };
+
+  const handleGoToQuoterFromCrm = (
+    vehicleId: string | null,
+    leadId: string
+  ) => {
+    setPreselectedVehicleId(vehicleId);
+    setPreselectedLeadId(leadId);
+    setSelectedModule("quoter");
+  };
+
+  const handleUpdateExchangeRate = (nextRate: string) => {
+    try {
+      updatePricingPolicyService(currentUser, {
+        exchangeRateLocalPerUsd: nextRate,
+      });
+      notify(
+        `Tasa del día actualizada a ${nextRate} ${state.policy.localCurrencyLabel}/USD.`
+      );
+    } catch (err) {
+      notify(
+        err instanceof Error ? err.message : "No se pudo actualizar la tasa.",
+        true
+      );
+    }
+  };
+
+  const handleResetDemo = () => {
+    resetDmsDemoService();
+    setPreselectedVehicleId(null);
+    setPreselectedLeadId(null);
+    notify("Datos semilla del concesionario restaurados.");
+  };
+
+  return (
+    <>
+      <DmsShell
+        dealershipName={state.dealershipName}
+        city={state.city}
+        exchangeRate={state.policy.exchangeRateLocalPerUsd}
+        currencyLabel={state.policy.localCurrencyLabel}
+        currentUser={currentUser}
+        onRoleChange={handleRoleChange}
+        activeModule={activeModule}
+        onModuleChange={handleModuleChange}
+        alertCount={alertCount}
+        onUpdateExchangeRate={handleUpdateExchangeRate}
+        onResetDemo={handleResetDemo}
+      >
+        {activeModule === "dashboard" && (
+          <DashboardView
+            state={state}
+            currentUser={currentUser}
+            onNavigate={handleModuleChange}
+            onNotify={notify}
+          />
+        )}
+
+        {activeModule === "inventory" && (
+          <InventoryView
+            state={state}
+            currentUser={currentUser}
+            onGoToQuoter={handleGoToQuoterFromInventory}
+            onNotify={notify}
+          />
+        )}
+
+        {activeModule === "crm" && (
+          <CrmView
+            state={state}
+            currentUser={currentUser}
+            onGoToQuoter={handleGoToQuoterFromCrm}
+            onNotify={notify}
+          />
+        )}
+
+        {activeModule === "quoter" && (
+          <QuoterView
+            key={`${preselectedVehicleId ?? "none"}-${preselectedLeadId ?? "none"}`}
+            state={state}
+            currentUser={currentUser}
+            preselectedVehicleId={preselectedVehicleId}
+            preselectedLeadId={preselectedLeadId}
+            onNavigate={handleModuleChange}
+            onNotify={notify}
+          />
+        )}
+
+        {activeModule === "finance" && (
+          <FinanceView
+            state={state}
+            currentUser={currentUser}
+            onNotify={notify}
+          />
+        )}
+
+        {activeModule === "delivery" && (
+          <DeliveryGateView
+            state={state}
+            currentUser={currentUser}
+            onNotify={notify}
+          />
+        )}
+
+        {activeModule === "audit" && (
+          <AuditView
+            state={state}
+            currentUser={currentUser}
+            onNotify={notify}
+          />
+        )}
+      </DmsShell>
+
+      {toast && (
+        <div
+          role="status"
+          aria-live="polite"
+          className={`print:hidden fixed right-4 bottom-20 z-50 flex max-w-md items-center gap-2.5 rounded-xl border px-3.5 py-2.5 text-xs font-semibold shadow-lg lg:bottom-5 ${
+            toast.isErr
+              ? "border-rose-300 bg-rose-50 text-rose-900"
+              : "border-zinc-800 bg-zinc-900 text-white"
+          }`}
+        >
+          {toast.isErr ? (
+            <AlertCircle className="h-4 w-4 shrink-0 text-rose-600" />
+          ) : (
+            <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
+          )}
+          <span className="flex-1">{toast.message}</span>
+          <button
+            type="button"
+            aria-label="Cerrar notificación"
+            onClick={() => setToast(null)}
+            className="rounded p-0.5 opacity-70 hover:opacity-100"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
+    </>
+  );
+}

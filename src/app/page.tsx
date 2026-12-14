@@ -1,19 +1,16 @@
 import { Suspense } from "react";
-import { GlyphAutoWorkspace } from "@/components/GlyphAutoWorkspace";
-import { isAutoDemoMode } from "@/lib/supabase/config";
+import { DmsApp } from "@/components/dms/DmsApp";
 
 export default function HomePage() {
-  const demoMode = isAutoDemoMode();
-
   return (
     <Suspense
       fallback={
         <div className="min-h-screen bg-[#fafafa] p-8 text-center text-xs text-zinc-500">
-          Cargando Glyph Auto...
+          Cargando sistema DMS de AutoMotors Los Andes...
         </div>
       }
     >
-      <GlyphAutoWorkspace demoMode={demoMode} />
+      <DmsApp />
     </Suspense>
   );
 }

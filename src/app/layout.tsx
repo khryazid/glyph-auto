@@ -25,11 +25,11 @@ const jetbrainsMono = JetBrains_Mono({
 
 export const metadata: Metadata = {
   title: {
-    default: "Glyph Auto — Sistema Operativo para Concesionarios",
+    default: "Glyph Auto — Sistema DMS + CRM para Concesionarios",
     template: "%s | Glyph Auto",
   },
   description:
-    "Patio de vehículos y motos, costo real por unidad, financiamiento BCV, taller con VIN y utilidad neta sin complicaciones.",
+    "Sistema administrativo integral para concesionarios de vehículos con RBAC de 6 roles, inventario por VIN, CRM, cotizador blindado y compuerta de entrega cero errores.",
 };
 
 export default function RootLayout({
