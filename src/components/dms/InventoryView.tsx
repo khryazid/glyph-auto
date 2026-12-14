@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   ArrowRight,
@@ -9,9 +9,11 @@ import {
   Plus,
   Search,
 } from "lucide-react";
+import { ListPaginationBar } from "@/components/ListPaginationBar";
 import { NativeDialog } from "@/components/NativeDialog";
 import { SlideOverDrawer } from "@/components/SlideOverDrawer";
 import { formatLocal, formatUsd, usdToLocal } from "@/lib/dms/money";
+import { consultarVehiculos } from "@/lib/dms/queries";
 import {
   canAddVehicleExpense,
   canCreateVehicle,
@@ -30,7 +32,6 @@ import {
 } from "@/lib/dms/service";
 import { VEHICLE_STATUS_BADGE } from "@/lib/dms/statusStyles";
 import {
-  VEHICLE_STATUS_ORDER,
   type BodyType,
   type DmsState,
   type ExpenseKind,
@@ -39,27 +40,51 @@ import {
   type VehicleCondition,
   type VehicleStatus,
 } from "@/lib/dms/types";
+import type { ModulePreset } from "./DmsApp";
 import { VehicleIllustration } from "./VehicleIllustration";
 
 interface InventoryViewProps {
   state: DmsState;
   currentUser: UserProfile;
+  initialPreset?: ModulePreset | null;
   onGoToQuoter: (vehicleId: string) => void;
   onNotify: (msg: string, isErr?: boolean) => void;
 }
 
+const ACTIVE_STATUS_OPTIONS: Array<VehicleStatus | "Todos"> = [
+  "Todos",
+  "En Tránsito",
+  "En preparación",
+  "Disponible",
+  "Reservado",
+  "Vendido (En Trámite)",
+];
+
+const DESKTOP_PAGE_LIMIT = 20;
+const MOBILE_BATCH_SIZE = 12;
+
 export function InventoryView({
   state,
   currentUser,
+  initialPreset,
   onGoToQuoter,
   onNotify,
 }: InventoryViewProps) {
+  const [pestana, setPestana] = useState<"activos" | "entregados">(
+    initialPreset?.inventoryTab ?? "activos"
+  );
   const [statusFilter, setStatusFilter] = useState<VehicleStatus | "Todos">(
     "Todos"
   );
   const [bodyFilter, setBodyFilter] = useState<BodyType | "Todas">("Todas");
+  const [soloEnvejecidos, setSoloEnvejecidos] = useState<boolean>(
+    Boolean(initialPreset?.inventoryAgingOnly)
+  );
   const [search, setSearch] = useState("");
+  const [pagina, setPagina] = useState(1);
+  const [mobileBatches, setMobileBatches] = useState(1);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const listTopRef = useRef<HTMLElement>(null);
 
   const [priceDraft, setPriceDraft] = useState("");
   const [expKind, setExpKind] = useState<ExpenseKind>("Preparación y taller");
@@ -87,50 +112,99 @@ export function InventoryView({
   const [nListPrice, setNListPrice] = useState("");
   const [nNotes, setNNotes] = useState("");
 
-  const projected = useMemo(
-    () =>
-      state.vehicles.map((v) =>
-        projectVehicleForRole(
-          v,
-          state.expenses,
-          currentUser.role,
-          state.referenceNowIso
-        )
-      ),
-    [state.vehicles, state.expenses, currentUser.role, state.referenceNowIso]
-  );
-
-  const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return projected.filter((item) => {
-      if (statusFilter !== "Todos" && item.vehicle.status !== statusFilter)
-        return false;
-      if (bodyFilter !== "Todas" && item.vehicle.bodyType !== bodyFilter)
-        return false;
-      if (!q) return true;
-      return `${item.vehicle.stockCode} ${item.vehicle.brand} ${item.vehicle.model} ${item.vehicle.vin} ${item.vehicle.plate}`
-        .toLowerCase()
-        .includes(q);
-    });
-  }, [projected, statusFilter, bodyFilter, search]);
-
-  const selectedItem: RoleProjectedVehicle | null = useMemo(
-    () => projected.find((p) => p.vehicle.id === selectedId) ?? null,
-    [projected, selectedId]
-  );
-
   const showCosts = canViewFinancialCosts(currentUser.role);
 
-  const openDetail = (item: RoleProjectedVehicle) => {
-    setSelectedId(item.vehicle.id);
-    setPriceDraft(item.vehicle.listPriceUsd);
-    setExpKind("Preparación y taller");
+  const activeTotalCount = useMemo(
+    () => state.vehicles.filter((v) => v.status !== "Entregado").length,
+    [state.vehicles]
+  );
+  const deliveredTotalCount = useMemo(
+    () => state.vehicles.filter((v) => v.status === "Entregado").length,
+    [state.vehicles]
+  );
+
+  // Contrato preparado para BD: PC/Tablet usa 20 filas por página; Celular usa lotes de 12 tarjetas
+  const desktopPage = useMemo(
+    () =>
+      consultarVehiculos(state, currentUser, {
+        busqueda: search,
+        filtros: {
+          pestana,
+          estado: pestana === "entregados" ? "Todos" : statusFilter,
+          carroceria: bodyFilter,
+          soloEnvejecidos: pestana === "entregados" ? false : soloEnvejecidos,
+        },
+        pagina,
+        limitePorPagina: DESKTOP_PAGE_LIMIT,
+        ordenarPor: soloEnvejecidos ? "antiguedad_desc" : undefined,
+      }),
+    [
+      state,
+      currentUser,
+      search,
+      pestana,
+      statusFilter,
+      bodyFilter,
+      soloEnvejecidos,
+      pagina,
+    ]
+  );
+
+  const mobileBatch = useMemo(
+    () =>
+      consultarVehiculos(state, currentUser, {
+        busqueda: search,
+        filtros: {
+          pestana,
+          estado: pestana === "entregados" ? "Todos" : statusFilter,
+          carroceria: bodyFilter,
+          soloEnvejecidos: pestana === "entregados" ? false : soloEnvejecidos,
+        },
+        pagina: 1,
+        limitePorPagina: MOBILE_BATCH_SIZE * mobileBatches,
+        ordenarPor: soloEnvejecidos ? "antiguedad_desc" : undefined,
+      }),
+    [
+      state,
+      currentUser,
+      search,
+      pestana,
+      statusFilter,
+      bodyFilter,
+      soloEnvejecidos,
+      mobileBatches,
+    ]
+  );
+
+  const selectedItem: RoleProjectedVehicle | null = useMemo(() => {
+    if (!selectedId) return null;
+    const raw = state.vehicles.find((v) => v.id === selectedId);
+    if (!raw) return null;
+    return projectVehicleForRole(
+      raw,
+      state.expenses,
+      currentUser.role,
+      state.referenceNowIso
+    );
+  }, [selectedId, state.vehicles, state.expenses, currentUser.role, state.referenceNowIso]);
+
+  const resetPaging = () => {
+    setPagina(1);
+    setMobileBatches(1);
   };
 
   const resetFilters = () => {
     setStatusFilter("Todos");
     setBodyFilter("Todas");
+    setSoloEnvejecidos(false);
     setSearch("");
+    resetPaging();
+  };
+
+  const openDetail = (item: RoleProjectedVehicle) => {
+    setSelectedId(item.vehicle.id);
+    setPriceDraft(item.vehicle.listPriceUsd);
+    setExpKind("Preparación y taller");
   };
 
   const handleTransition = (vehicleId: string, nextStatus: VehicleStatus) => {
@@ -213,6 +287,7 @@ export function InventoryView({
       setNListPrice("");
       setNNotes("");
       setCreateOpen(false);
+      setPestana("activos");
       setSelectedId(created.id);
       onNotify(
         `Vehículo ${created.stockCode} registrado con serial ${created.vin}.`
@@ -226,11 +301,14 @@ export function InventoryView({
 
   return (
     <div className="space-y-5 min-w-0">
-      <section className="min-w-0 rounded-2xl border border-slate-200/80 bg-white p-4 sm:p-5 space-y-4">
+      <section
+        ref={listTopRef}
+        className="min-w-0 scroll-mt-20 rounded-2xl border border-slate-200/80 bg-white p-4 sm:p-5 space-y-4"
+      >
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <h1 className="font-display text-lg font-bold text-slate-900">
-              Inventario de vehículos ({filtered.length} de {projected.length})
+              Inventario de vehículos ({desktopPage.totalRegistros})
             </h1>
             <p className="text-xs text-slate-500">
               {showCosts
@@ -254,17 +332,61 @@ export function InventoryView({
           )}
         </div>
 
-        {/* Buscador y filtros en una sola línea en PC */}
+        {/* Pestañas claras: En patio y proceso vs Historial de entregados */}
+        <div
+          role="tablist"
+          aria-label="Vistas de inventario"
+          className="flex gap-5 border-b border-slate-200"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={pestana === "activos"}
+            onClick={() => {
+              setPestana("activos");
+              resetPaging();
+            }}
+            className={`tab-indicator-btn min-h-[44px] pb-2.5 text-xs font-semibold transition-colors ${
+              pestana === "activos"
+                ? "text-slate-900"
+                : "text-slate-500 hover:text-slate-800"
+            }`}
+          >
+            En patio y proceso ({activeTotalCount})
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={pestana === "entregados"}
+            onClick={() => {
+              setPestana("entregados");
+              setSoloEnvejecidos(false);
+              resetPaging();
+            }}
+            className={`tab-indicator-btn min-h-[44px] pb-2.5 text-xs font-semibold transition-colors ${
+              pestana === "entregados"
+                ? "text-slate-900"
+                : "text-slate-500 hover:text-slate-800"
+            }`}
+          >
+            Historial de entregados ({deliveredTotalCount})
+          </button>
+        </div>
+
+        {/* Buscador y filtros */}
         <div className="flex flex-col gap-2.5 lg:flex-row lg:items-center lg:justify-between">
           <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-            <div className="relative flex-1 sm:w-64 sm:flex-none">
+            <div className="relative flex-1 sm:w-72 sm:flex-none">
               <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
               <input
                 type="search"
-                aria-label="Buscar por serial de carrocería, marca, modelo o placa"
+                aria-label="Buscar por marca, modelo, placa o serial (VIN)"
                 value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="Buscar serial (VIN), marca, modelo..."
+                onChange={(e) => {
+                  setSearch(e.target.value);
+                  resetPaging();
+                }}
+                placeholder="Buscar marca, modelo, placa o serial (VIN)..."
                 className="min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 pl-9 pr-3 text-xs focus:border-slate-900 focus:bg-white focus:outline-none"
               />
             </div>
@@ -272,7 +394,10 @@ export function InventoryView({
             <select
               aria-label="Filtrar por tipo"
               value={bodyFilter}
-              onChange={(e) => setBodyFilter(e.target.value as BodyType | "Todas")}
+              onChange={(e) => {
+                setBodyFilter(e.target.value as BodyType | "Todas");
+                resetPaging();
+              }}
               className="min-h-[44px] rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-semibold text-slate-700"
             >
               <option value="Todas">Todos los tipos</option>
@@ -283,33 +408,52 @@ export function InventoryView({
             </select>
           </div>
 
-          <div className="flex w-full min-w-0 items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5 lg:w-auto">
-            {(["Todos", ...VEHICLE_STATUS_ORDER] as const).map((st) => (
+          {pestana === "activos" && (
+            <div className="flex w-full min-w-0 items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5 lg:w-auto">
               <button
-                key={st}
                 type="button"
-                onClick={() => setStatusFilter(st)}
-                className={`min-h-[38px] shrink-0 whitespace-nowrap rounded-xl px-3 text-xs font-semibold transition-colors ${
-                  statusFilter === st
-                    ? "bg-slate-900 text-white"
-                    : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                onClick={() => {
+                  setSoloEnvejecidos((prev) => !prev);
+                  resetPaging();
+                }}
+                className={`min-h-[38px] shrink-0 whitespace-nowrap rounded-xl border px-3 text-xs font-semibold transition-colors ${
+                  soloEnvejecidos
+                    ? "border-rose-300 bg-rose-100 text-rose-900"
+                    : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
                 }`}
               >
-                {st}
+                +45 días en patio
               </button>
-            ))}
-          </div>
+              {ACTIVE_STATUS_OPTIONS.map((st) => (
+                <button
+                  key={st}
+                  type="button"
+                  onClick={() => {
+                    setStatusFilter(st);
+                    resetPaging();
+                  }}
+                  className={`min-h-[38px] shrink-0 whitespace-nowrap rounded-xl px-3 text-xs font-semibold transition-colors ${
+                    statusFilter === st
+                      ? "bg-slate-900 text-white"
+                      : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                  }`}
+                >
+                  {st}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
 
         {/* Estado vacío amigable */}
-        {filtered.length === 0 ? (
+        {desktopPage.totalRegistros === 0 ? (
           <div className="rounded-2xl border border-dashed border-slate-200 bg-slate-50/70 p-8 text-center space-y-3">
             <Car className="mx-auto h-7 w-7 text-slate-400" />
             <div className="text-sm font-semibold text-slate-800">
               No encontramos vehículos con esos filtros
             </div>
             <p className="text-xs text-slate-500">
-              Prueba limpiando la búsqueda o seleccionando otro estado.
+              Prueba limpiando la búsqueda o seleccionando otra pestaña.
             </p>
             <button
               type="button"
@@ -321,10 +465,11 @@ export function InventoryView({
           </div>
         ) : (
           <>
-            {/* CELULAR (<768px): Tarjetas apiladas con 3-4 datos clave y 1 acción principal */}
+            {/* CELULAR (<768px): 12 tarjetas por lote + botón Mostrar más */}
             <div className="grid grid-cols-1 gap-3 md:hidden">
-              {filtered.map((item) => {
-                const { vehicle: v, financials, patioAgeDays, agingAlert } = item;
+              {mobileBatch.elementos.map((item) => {
+                const { vehicle: v, financials, patioAgeDays, agingAlert } =
+                  item;
                 return (
                   <article
                     key={v.id}
@@ -424,7 +569,7 @@ export function InventoryView({
               })}
             </div>
 
-            {/* TABLET Y PC (>=768px): Tabla legible con montos alineados a la derecha */}
+            {/* TABLET Y PC (>=768px): 20 filas por página */}
             <div className="hidden md:block overflow-x-auto rounded-xl border border-slate-200">
               <table className="w-full border-collapse text-left">
                 <caption className="sr-only">
@@ -446,7 +591,7 @@ export function InventoryView({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-xs bg-white">
-                  {filtered.map((item) => {
+                  {desktopPage.elementos.map((item) => {
                     const { vehicle: v, financials, patioAgeDays, agingAlert } =
                       item;
                     return (
@@ -535,8 +680,9 @@ export function InventoryView({
                                       : "text-rose-600"
                                   }`}
                                 >
-                                  Ganancia {formatUsd(financials.projectedProfitUsd)}{" "}
-                                  ({financials.marginPct}%)
+                                  Ganancia{" "}
+                                  {formatUsd(financials.projectedProfitUsd)} (
+                                  {financials.marginPct}%)
                                 </div>
                               </>
                             ) : null}
@@ -584,11 +730,23 @@ export function InventoryView({
                 </tbody>
               </table>
             </div>
+
+            <ListPaginationBar
+              paginaActual={desktopPage.paginaActual}
+              totalPaginas={desktopPage.totalPaginas}
+              totalRegistros={desktopPage.totalRegistros}
+              limitePorPagina={DESKTOP_PAGE_LIMIT}
+              mostradosEnMovil={mobileBatch.elementos.length}
+              etiqueta="vehículos"
+              scrollTargetRef={listTopRef}
+              onCambiarPagina={setPagina}
+              onMostrarMasMovil={() => setMobileBatches((prev) => prev + 1)}
+            />
           </>
         )}
       </section>
 
-      {/* Panel lateral derecho (Desktop/Tablet) / Hoja inferior (Móvil): Detalle del vehículo */}
+      {/* Panel lateral derecho / Hoja inferior: Detalle del vehículo (preserva filtros y página) */}
       <SlideOverDrawer
         open={Boolean(selectedItem)}
         onClose={() => setSelectedId(null)}
@@ -704,7 +862,6 @@ export function InventoryView({
               </div>
             )}
 
-            {/* Costos internos ocultos para Vendedor / Patio y Taller / Trámites */}
             {selectedItem.financials ? (
               <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1034,7 +1191,8 @@ export function InventoryView({
             </label>
           ) : (
             <div className="flex items-center rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-[11px] text-slate-500">
-              El costo de compra será cargado luego por Administración o Dirección.
+              El costo de compra será cargado luego por Administración o
+              Dirección.
             </div>
           )}
 

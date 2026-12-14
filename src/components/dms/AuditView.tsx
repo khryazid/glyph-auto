@@ -1,7 +1,12 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { History, Search, ShieldCheck } from "lucide-react";
+import { ListPaginationBar } from "@/components/ListPaginationBar";
+import {
+  consultarHistorialCambios,
+  type RangoHistorial,
+} from "@/lib/dms/queries";
 import { AUDIT_CATEGORY_BADGE } from "@/lib/dms/statusStyles";
 import type {
   AuditCategory,
@@ -35,49 +40,100 @@ const ROLE_LABEL: Record<UserRole, string> = {
   legal: "Trámites",
 };
 
+const AUDIT_PAGE_LIMIT = 25;
+
 export function AuditView({ state }: AuditViewProps) {
+  const [rangoDias, setRangoDias] = useState<RangoHistorial>(7);
   const [categoryFilter, setCategoryFilter] = useState<"all" | AuditCategory>(
     "all"
   );
   const [roleFilter, setRoleFilter] = useState<"all" | UserRole>("all");
   const [query, setQuery] = useState("");
+  const [pagina, setPagina] = useState(1);
+  const [mobileBatches, setMobileBatches] = useState(1);
+  const topRef = useRef<HTMLDivElement>(null);
 
-  const filteredLogs = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return state.auditLogs.filter((ev) => {
-      if (categoryFilter !== "all" && ev.category !== categoryFilter) {
-        return false;
-      }
-      if (roleFilter !== "all" && ev.actorRole !== roleFilter) {
-        return false;
-      }
-      if (!q) return true;
-      return (
-        ev.action.toLowerCase().includes(q) ||
-        ev.actorName.toLowerCase().includes(q) ||
-        ev.entityId.toLowerCase().includes(q) ||
-        ev.previousValue.toLowerCase().includes(q) ||
-        ev.newValue.toLowerCase().includes(q)
-      );
-    });
-  }, [categoryFilter, query, roleFilter, state.auditLogs]);
+  const desktopPage = useMemo(
+    () =>
+      consultarHistorialCambios(state, {
+        busqueda: query,
+        filtros: {
+          rangoDias,
+          categoria: categoryFilter,
+          cargo: roleFilter,
+        },
+        pagina,
+        limitePorPagina: AUDIT_PAGE_LIMIT,
+      }),
+    [state, query, rangoDias, categoryFilter, roleFilter, pagina]
+  );
+
+  const mobileBatch = useMemo(
+    () =>
+      consultarHistorialCambios(state, {
+        busqueda: query,
+        filtros: {
+          rangoDias,
+          categoria: categoryFilter,
+          cargo: roleFilter,
+        },
+        pagina: 1,
+        limitePorPagina: AUDIT_PAGE_LIMIT * mobileBatches,
+      }),
+    [state, query, rangoDias, categoryFilter, roleFilter, mobileBatches]
+  );
+
+  const resetPaging = () => {
+    setPagina(1);
+    setMobileBatches(1);
+  };
 
   const resetFilters = () => {
+    setRangoDias("todo");
     setCategoryFilter("all");
     setRoleFilter("all");
     setQuery("");
+    resetPaging();
   };
 
   return (
-    <div className="space-y-6">
-      <div>
-        <h1 className="font-display text-xl font-bold tracking-tight text-slate-900">
-          Historial de cambios y movimientos
-        </h1>
-        <p className="text-xs text-slate-500">
-          Registro automático de cambios de precio, aprobaciones, apartados,
-          pagos confirmados y entregas. No se puede editar ni borrar.
-        </p>
+    <div ref={topRef} className="space-y-6 scroll-mt-20">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <h1 className="font-display text-xl font-bold tracking-tight text-slate-900">
+            Historial de cambios y movimientos
+          </h1>
+          <p className="text-xs text-slate-500">
+            Registro automático de cambios de precio, aprobaciones, apartados,
+            pagos confirmados y entregas. No se puede editar ni borrar.
+          </p>
+        </div>
+
+        <div className="flex items-center gap-1.5">
+          {(
+            [
+              { id: 7, label: "Últimos 7 días" },
+              { id: 30, label: "30 días" },
+              { id: "todo", label: "Todo" },
+            ] as const
+          ).map((pill) => (
+            <button
+              key={String(pill.id)}
+              type="button"
+              onClick={() => {
+                setRangoDias(pill.id);
+                resetPaging();
+              }}
+              className={`min-h-[38px] rounded-xl px-3 text-xs font-semibold transition-colors ${
+                rangoDias === pill.id
+                  ? "bg-slate-900 text-white"
+                  : "border border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+              }`}
+            >
+              {pill.label}
+            </button>
+          ))}
+        </div>
       </div>
 
       {/* Buscador y Filtros */}
@@ -89,20 +145,24 @@ export function AuditView({ state }: AuditViewProps) {
               type="search"
               placeholder="Buscar por acción, persona o vehículo..."
               value={query}
-              onChange={(e) => setQuery(e.target.value)}
+              onChange={(e) => {
+                setQuery(e.target.value);
+                resetPaging();
+              }}
               className="min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 pr-3 pl-9 text-xs text-slate-900 focus:border-slate-900 focus:bg-white focus:outline-none"
             />
           </label>
 
           <select
-            aria-label="Filtrar por tipo de movimiento"
+            aria-label="Filtrar por área"
             value={categoryFilter}
-            onChange={(e) =>
-              setCategoryFilter(e.target.value as "all" | AuditCategory)
-            }
+            onChange={(e) => {
+              setCategoryFilter(e.target.value as "all" | AuditCategory);
+              resetPaging();
+            }}
             className="min-h-[44px] rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-semibold text-slate-800"
           >
-            <option value="all">Todos los movimientos</option>
+            <option value="all">Todas las áreas</option>
             {AUDIT_CATEGORIES.map((cat) => (
               <option key={cat} value={cat}>
                 {cat}
@@ -113,7 +173,10 @@ export function AuditView({ state }: AuditViewProps) {
           <select
             aria-label="Filtrar por cargo"
             value={roleFilter}
-            onChange={(e) => setRoleFilter(e.target.value as "all" | UserRole)}
+            onChange={(e) => {
+              setRoleFilter(e.target.value as "all" | UserRole);
+              resetPaging();
+            }}
             className="min-h-[44px] rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-semibold text-slate-800"
           >
             <option value="all">Todos los cargos</option>
@@ -131,13 +194,13 @@ export function AuditView({ state }: AuditViewProps) {
             Solo lectura: cada movimiento queda guardado con fecha, hora y
             responsable.
           </span>
-          <span className="font-mono font-semibold text-slate-800">
-            {filteredLogs.length} de {state.auditLogs.length} registros
+          <span className="font-mono font-semibold text-slate-800 tabular-nums">
+            {desktopPage.totalRegistros} movimientos encontrados
           </span>
         </div>
       </div>
 
-      {filteredLogs.length === 0 ? (
+      {desktopPage.totalRegistros === 0 ? (
         <div className="rounded-2xl border border-dashed border-slate-200 bg-white p-10 text-center space-y-3">
           <History className="mx-auto h-7 w-7 text-slate-400" />
           <div className="text-sm font-semibold text-slate-800">
@@ -148,14 +211,14 @@ export function AuditView({ state }: AuditViewProps) {
             onClick={resetFilters}
             className="min-h-[44px] rounded-xl border border-slate-300 bg-white px-4 text-xs font-semibold text-slate-800"
           >
-            Limpiar filtros
+            Ver todo el historial
           </button>
         </div>
       ) : (
         <>
           {/* Celular (<768px): Tarjetas limpias */}
           <div className="grid grid-cols-1 gap-3 md:hidden">
-            {filteredLogs.map((ev) => (
+            {mobileBatch.elementos.map((ev) => (
               <article
                 key={ev.id}
                 className="min-w-0 rounded-2xl border border-slate-200 bg-white p-4 space-y-2 text-xs"
@@ -192,7 +255,7 @@ export function AuditView({ state }: AuditViewProps) {
             ))}
           </div>
 
-          {/* Tablet / PC (>=768px): Tabla legible */}
+          {/* Tablet / PC (>=768px): 25 movimientos por página */}
           <div className="hidden md:block overflow-x-auto rounded-2xl border border-slate-200 bg-white">
             <table className="w-full border-collapse text-left">
               <caption className="sr-only">
@@ -209,7 +272,7 @@ export function AuditView({ state }: AuditViewProps) {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-xs">
-                {filteredLogs.map((ev) => (
+                {desktopPage.elementos.map((ev) => (
                   <tr key={ev.id} className="hover:bg-slate-50/70">
                     <td className="px-4 py-3.5 font-mono text-[11px] text-slate-600 tabular-nums">
                       <div>{ev.createdAt.slice(0, 10)}</div>
@@ -258,6 +321,18 @@ export function AuditView({ state }: AuditViewProps) {
               </tbody>
             </table>
           </div>
+
+          <ListPaginationBar
+            paginaActual={desktopPage.paginaActual}
+            totalPaginas={desktopPage.totalPaginas}
+            totalRegistros={desktopPage.totalRegistros}
+            limitePorPagina={AUDIT_PAGE_LIMIT}
+            mostradosEnMovil={mobileBatch.elementos.length}
+            etiqueta="movimientos"
+            scrollTargetRef={topRef}
+            onCambiarPagina={setPagina}
+            onMostrarMasMovil={() => setMobileBatches((prev) => prev + 1)}
+          />
         </>
       )}
     </div>

@@ -1,6 +1,700 @@
-import type { DmsState } from "./types";
+import type {
+  AuditCategory,
+  AuditEvent,
+  BodyType,
+  DmsState,
+  Installment,
+  Lead,
+  LegalDossier,
+  PaymentRecord,
+  PdiChecklist,
+  SaleOperation,
+  Vehicle,
+} from "./types";
 
 export const SEED_REFERENCE_NOW = "2026-12-14T15:00:00.000Z";
+
+const HISTORICAL_BRANDS = [
+  { brand: "Andina", model: "Cross X5", version: "AWD Confort", body: "SUV" as BodyType, cost: 24500, price: 30900 },
+  { brand: "Nordic", model: "Sedán Touring", version: "2.0 Automático", body: "Sedán" as BodyType, cost: 18400, price: 23500 },
+  { brand: "Terra", model: "Pickup Ranch", version: "4x2 Doble Cabina", body: "Pickup" as BodyType, cost: 26800, price: 32900 },
+  { brand: "Cima", model: "City Compact", version: "1.4 GL", body: "Compacto" as BodyType, cost: 13200, price: 17100 },
+  { brand: "Veloce", model: "Urban Cross", version: "1.5 Turbo", body: "SUV" as BodyType, cost: 21000, price: 26800 },
+  { brand: "Solaris", model: "Sedán Prime", version: "Híbrido", body: "Sedán" as BodyType, cost: 23500, price: 29400 },
+];
+
+const EXTRA_ACTIVE_VEHICLES: Vehicle[] = [
+  {
+    id: "VH-13",
+    stockCode: "UND-113",
+    brand: "Nordic",
+    model: "Sedán Touring",
+    version: "2.0 Automático",
+    year: 2026,
+    color: "Blanco Nieve",
+    bodyType: "Sedán",
+    vin: "9GA23SED260000113",
+    plate: "SIN PLACA",
+    condition: "Nuevo",
+    mileageKm: 11,
+    location: "Sala de ventas principal",
+    status: "Disponible",
+    enteredPatioAt: "2026-11-28T10:00:00.000Z",
+    acquisitionCostUsd: "18400.00",
+    listPriceUsd: "23500.00",
+    reservedByAdvisorId: null,
+    reservedByName: null,
+    reservedForLeadId: null,
+    reservedUntil: null,
+    soldOperationId: null,
+    notes: "Unidad recién llegada para entrega inmediata.",
+  },
+  {
+    id: "VH-14",
+    stockCode: "UND-114",
+    brand: "Cima",
+    model: "City Compact",
+    version: "1.4 GL",
+    year: 2025,
+    color: "Gris Plata",
+    bodyType: "Compacto",
+    vin: "9GA24CMP250000114",
+    plate: "AJ112MT",
+    condition: "Nuevo",
+    mileageKm: 19,
+    location: "Patio Norte A3",
+    status: "Disponible",
+    enteredPatioAt: "2026-12-01T10:00:00.000Z",
+    acquisitionCostUsd: "13200.00",
+    listPriceUsd: "17100.00",
+    reservedByAdvisorId: null,
+    reservedByName: null,
+    reservedForLeadId: null,
+    reservedUntil: null,
+    soldOperationId: null,
+    notes: "Ideal para primer vehículo o flota urbana.",
+  },
+  {
+    id: "VH-15",
+    stockCode: "UND-115",
+    brand: "Andina",
+    model: "Cross X5",
+    version: "AWD Confort",
+    year: 2025,
+    color: "Azul Profundo",
+    bodyType: "SUV",
+    vin: "9GA25SUV250000115",
+    plate: "SIN PLACA",
+    condition: "Nuevo",
+    mileageKm: 8,
+    location: "Taller Bahía 1",
+    status: "En preparación",
+    enteredPatioAt: "2026-12-09T10:00:00.000Z",
+    acquisitionCostUsd: "24500.00",
+    listPriceUsd: "30900.00",
+    reservedByAdvisorId: null,
+    reservedByName: null,
+    reservedForLeadId: null,
+    reservedUntil: null,
+    soldOperationId: null,
+    notes: "En revisión mecánica y lavado general.",
+  },
+  {
+    id: "VH-16",
+    stockCode: "UND-116",
+    brand: "Terra",
+    model: "Pickup Ranch",
+    version: "4x2 Doble Cabina",
+    year: 2024,
+    color: "Arena",
+    bodyType: "Pickup",
+    vin: "9GA26PCK240000116",
+    plate: "AG904RX",
+    condition: "Usado (Retoma)",
+    mileageKm: 18400,
+    location: "Patio Sur B2",
+    status: "Disponible",
+    enteredPatioAt: "2026-12-04T10:00:00.000Z",
+    acquisitionCostUsd: "25200.00",
+    listPriceUsd: "31400.00",
+    reservedByAdvisorId: null,
+    reservedByName: null,
+    reservedForLeadId: null,
+    reservedUntil: null,
+    soldOperationId: null,
+    notes: "Recibida en parte de pago con mantenimiento al día.",
+  },
+];
+
+const HISTORICAL_CUSTOMERS = [
+  "inversiones Mirador C.A.",
+  "Valeria Zambrano",
+  "Comercializadora El Valle",
+  "Mauricio Sánchez",
+  "Beatriz Guerrero",
+  "Grupo Agroindustrial Andes",
+  "Rafael Casanova",
+  "Daniela Quintero",
+  "Logística Frontera S.A.",
+  "Oswaldo Márquez",
+  "Paola Contramaestre",
+  "Constructora San Cristóbal",
+  "Yolanda Vivas",
+  "Fernando Jaimes",
+  "Distribuidora Táchira Norte",
+  "Gustavo Alarcón",
+  "Natalia Pernía",
+  "Clínica Dental Horizonte",
+  "Alfredo Useche",
+  "Marisol Duque",
+];
+
+function buildHistoricalDeliveredRecords(): {
+  vehicles: Vehicle[];
+  operations: SaleOperation[];
+  payments: PaymentRecord[];
+  pdi: PdiChecklist[];
+  legal: LegalDossier[];
+  paidInstallments: Installment[];
+} {
+  const vehicles: Vehicle[] = [];
+  const operations: SaleOperation[] = [];
+  const payments: PaymentRecord[] = [];
+  const pdi: PdiChecklist[] = [];
+  const legal: LegalDossier[] = [];
+  const paidInstallments: Installment[] = [];
+
+  const deliveredDayOffsets = [
+    0, 1, 2, 3, 4, 5, 6, 8, 10, 12, 13, 18, 22, 26, 30, 35, 40, 48, 55, 62,
+  ];
+  const baseMs = Date.parse("2026-12-14T11:00:00.000Z");
+
+  for (let i = 0; i < 20; i += 1) {
+    const idx = i + 17;
+    const stockCode = `UND-${100 + idx}`;
+    const vehId = `VH-${idx}`;
+    const opId = `OP-${205 + i}`;
+    const tmpl = HISTORICAL_BRANDS[i % HISTORICAL_BRANDS.length];
+    const delivIso = new Date(
+      baseMs - deliveredDayOffsets[i] * 86400 * 1000
+    ).toISOString();
+    const saleIso = new Date(
+      Date.parse(delivIso) - 3 * 86400 * 1000
+    ).toISOString();
+    const advIdx = i % 3;
+    const advNames = ["Sofía Morales", "Andrés Rincón", "Camila Vega"];
+    const advId = `adv-${advIdx + 1}`;
+    const cust = HISTORICAL_CUSTOMERS[i];
+    const docNum = `V-${14 + i}.${310 + i * 11}.${120 + i * 7}`;
+    const finalPrice = tmpl.price + 350;
+    const netProfit = Math.round(tmpl.price - tmpl.cost - tmpl.price * 0.025);
+
+    vehicles.push({
+      id: vehId,
+      stockCode,
+      brand: tmpl.brand,
+      model: tmpl.model,
+      version: tmpl.version,
+      year: 2024 + (i % 3),
+      color: i % 2 === 0 ? "Blanco Glaciar" : "Gris Grafito",
+      bodyType: tmpl.body,
+      vin: `9GA${idx}HIS25000${100 + idx}`,
+      plate: `AK${210 + idx}ZB`,
+      condition: i % 4 === 0 ? "Usado (Retoma)" : "Nuevo",
+      mileageKm: i % 4 === 0 ? 19500 + i * 350 : 14,
+      location: "Entregado al Cliente",
+      status: "Entregado",
+      enteredPatioAt: new Date(
+        Date.parse(delivIso) - 20 * 86400 * 1000
+      ).toISOString(),
+      acquisitionCostUsd: `${tmpl.cost}.00`,
+      listPriceUsd: `${tmpl.price}.00`,
+      reservedByAdvisorId: null,
+      reservedByName: null,
+      reservedForLeadId: null,
+      reservedUntil: null,
+      soldOperationId: opId,
+      notes: "Entrega completada sin novedades.",
+    });
+
+    const isContado = i % 2 === 0;
+    const required = isContado ? finalPrice : Math.round(finalPrice * 0.4);
+    operations.push({
+      id: opId,
+      vehicleId: vehId,
+      leadId: null,
+      advisorId: advId,
+      advisorName: advNames[advIdx],
+      customerName: cust.charAt(0).toUpperCase() + cust.slice(1),
+      customerDoc: docNum,
+      customerPhone: `+58 414-${7001100 + i * 37}`,
+      paymentMode: isContado ? "Contado" : "Financiado",
+      basePriceUsd: `${tmpl.price}.00`,
+      discountPct: "0.00",
+      discountUsd: "0.00",
+      adminFeeUsd: "350.00",
+      finalPriceUsd: `${finalPrice}.00`,
+      requiredInitialOrCashUsd: `${required}.00`,
+      financedAmountUsd: isContado ? "0.00" : `${finalPrice - required}.00`,
+      months: isContado ? 0 : 24,
+      monthlyRatePct: isContado ? "0.00" : "1.80",
+      monthlyInstallmentUsd: isContado
+        ? "0.00"
+        : `${Math.round(((finalPrice - required) / 24) * 1.24)}.00`,
+      totalCostSnapshotUsd: `${tmpl.cost}.00`,
+      netProfitSnapshotUsd: `${netProfit}.00`,
+      createdAt: saleIso,
+      deliveredAt: delivIso,
+    });
+
+    const useLocal = i % 3 === 1;
+    payments.push({
+      id: `PAY-${306 + i}`,
+      operationId: opId,
+      installmentId: null,
+      concept: isContado ? "Pago total de contado" : "Inicial y trámites",
+      amountUsd: `${required}.00`,
+      currency: useLocal ? "LOCAL" : "USD",
+      amountOriginal: useLocal
+        ? `${(required * 46.5).toFixed(2)}`
+        : `${required}.00`,
+      exchangeRateApplied: useLocal ? "46.50" : "1.00",
+      method: useLocal ? "Transferencia Bs" : "Transferencia USD",
+      reference: `TRF-${61000 + i * 19}`,
+      status: "Verificado",
+      recordedByName: "Carolina Peñaloza",
+      verifiedByName: "Carolina Peñaloza",
+      createdAt: delivIso,
+      verifiedAt: delivIso,
+    });
+
+    pdi.push({
+      vehicleId: vehId,
+      operationId: opId,
+      mechanicalInspection: true,
+      detailingClean: true,
+      gpsInstall: true,
+      accessoriesCheck: true,
+      roadTest: true,
+      notes: "Revisión de taller completa.",
+      approved: true,
+      approvedByName: "Marcos Villamizar",
+      approvedAt: delivIso,
+    });
+
+    legal.push({
+      operationId: opId,
+      vehicleId: vehId,
+      factura: true,
+      certificadoOrigen: true,
+      polizaSeguro: true,
+      placas: true,
+      tituloNotaria: true,
+      notes: "Documentos entregados.",
+      updatedAt: delivIso,
+    });
+  }
+
+  // Cuotas pagadas y pagos recientes adicionales (Hoy / Esta semana / Este mes) -> total 32 pagos
+  for (let j = 0; j < 7; j += 1) {
+    const payDateIso =
+      j < 2
+        ? "2026-12-14T10:30:00.000Z"
+        : j < 5
+          ? `2026-12-${13 - j}T14:00:00.000Z`
+          : `2026-12-0${j - 2}T11:00:00.000Z`;
+    const insId = j < 3 ? `INS-20${5 + j}-1` : null;
+    if (insId) {
+      paidInstallments.push({
+        id: insId,
+        operationId: `OP-20${5 + j}`,
+        number: 1,
+        dueDate: payDateIso.slice(0, 10),
+        amountUsd: "920.00",
+        paidUsd: "920.00",
+        status: "Pagada",
+      });
+    }
+    payments.push({
+      id: `PAY-${326 + j}`,
+      operationId: `OP-${205 + j}`,
+      installmentId: insId,
+      concept: insId ? `Cuota #1 (${payDateIso.slice(0, 10)})` : "Abono a capital",
+      amountUsd: insId ? "920.00" : "1250.00",
+      currency: "USD",
+      amountOriginal: insId ? "920.00" : "1250.00",
+      exchangeRateApplied: "1.00",
+      method: "Zelle / USD",
+      reference: `CUO-${8100 + j * 13}`,
+      status: "Verificado",
+      recordedByName: "Carolina Peñaloza",
+      verifiedByName: "Carolina Peñaloza",
+      createdAt: payDateIso,
+      verifiedAt: payDateIso,
+    });
+  }
+
+  return { vehicles, operations, payments, pdi, legal, paidInstallments };
+}
+
+const EXTRA_LEADS: Lead[] = [
+  // 4 adicionales con >24h sin contacto (total 6 sin respuesta con LD-01 y LD-02)
+  {
+    id: "LD-11",
+    customerName: "Ricardo Moncada",
+    phone: "+58 414-7823100",
+    email: "rmoncada@correo.com",
+    source: "Redes sociales",
+    interestedVehicleId: "VH-04",
+    stage: "Contactado",
+    lossReason: null,
+    advisorId: "adv-2",
+    lastInteractionAt: "2026-12-13T01:00:00.000Z", // 38h
+    createdAt: "2026-12-12T14:00:00.000Z",
+    interactions: [
+      {
+        id: "INT-11",
+        channel: "WhatsApp",
+        summary: "Pidió opciones de cuotas a 36 meses para SUV Touring.",
+        actorName: "Andrés Rincón",
+        createdAt: "2026-12-13T01:00:00.000Z",
+      },
+    ],
+  },
+  {
+    id: "LD-12",
+    customerName: "Mónica Salcedo",
+    phone: "+58 424-7619988",
+    email: "msalcedo@correo.com",
+    source: "Web",
+    interestedVehicleId: "VH-06",
+    stage: "Contactado",
+    lossReason: null,
+    advisorId: "adv-3",
+    lastInteractionAt: "2026-12-13T04:00:00.000Z", // 35h
+    createdAt: "2026-12-12T16:00:00.000Z",
+    interactions: [
+      {
+        id: "INT-12",
+        channel: "Llamada",
+        summary: "Solicitó cálculo con inicial de 35%.",
+        actorName: "Camila Vega",
+        createdAt: "2026-12-13T04:00:00.000Z",
+      },
+    ],
+  },
+  {
+    id: "LD-13",
+    customerName: "Jorge Briceño",
+    phone: "+58 412-7448822",
+    email: "jbriceno@correo.com",
+    source: "Sala de ventas",
+    interestedVehicleId: "VH-13",
+    stage: "Contactado",
+    lossReason: null,
+    advisorId: "adv-1",
+    lastInteractionAt: "2026-12-13T08:00:00.000Z", // 31h
+    createdAt: "2026-12-12T10:00:00.000Z",
+    interactions: [
+      {
+        id: "INT-13",
+        channel: "Visita",
+        summary: "Visitó sala de ventas el sábado y quedó pendiente de envío en Bs.",
+        actorName: "Sofía Morales",
+        createdAt: "2026-12-13T08:00:00.000Z",
+      },
+    ],
+  },
+  {
+    id: "LD-14",
+    customerName: "Sonia Labrador",
+    phone: "+58 416-7109922",
+    email: "slabrador@correo.com",
+    source: "Referido",
+    interestedVehicleId: "VH-14",
+    stage: "Contactado",
+    lossReason: null,
+    advisorId: "adv-2",
+    lastInteractionAt: "2026-12-13T11:00:00.000Z", // 28h
+    createdAt: "2026-12-12T12:00:00.000Z",
+    interactions: [
+      {
+        id: "INT-14",
+        channel: "WhatsApp",
+        summary: "Preguntó por entrega inmediata de compacto.",
+        actorName: "Andrés Rincón",
+        createdAt: "2026-12-13T11:00:00.000Z",
+      },
+    ],
+  },
+  // 7 más en Contactado (total 12 en Contactado para probar "Mostrar más en esta etapa" con límite 10)
+  ...[
+    { id: "LD-15", name: "Eduardo Márquez", adv: "adv-1", src: "Web" as const },
+    { id: "LD-16", name: "Lucía Guerrero", adv: "adv-2", src: "Redes sociales" as const },
+    { id: "LD-17", name: "Carlos Zambrano", adv: "adv-3", src: "Sala de ventas" as const },
+    { id: "LD-18", name: "Fabiola Rangel", adv: "adv-1", src: "Referido" as const },
+    { id: "LD-19", name: "Germán Mora", adv: "adv-2", src: "Web" as const },
+    { id: "LD-20", name: "Adriana Roa", adv: "adv-3", src: "Redes sociales" as const },
+    { id: "LD-21", name: "Hernán Pulido", adv: "adv-1", src: "Sala de ventas" as const },
+  ].map((item, idx) => ({
+    id: item.id,
+    customerName: item.name,
+    phone: `+58 414-${7801000 + idx * 111}`,
+    email: `${item.id.toLowerCase()}@correo.com`,
+    source: item.src,
+    interestedVehicleId: "VH-07",
+    stage: "Contactado" as const,
+    lossReason: null,
+    advisorId: item.adv,
+    lastInteractionAt: `2026-12-14T${String(10 + (idx % 4)).padStart(2, "0")}:00:00.000Z`,
+    createdAt: "2026-12-13T15:00:00.000Z",
+    interactions: [
+      {
+        id: `INT-${15 + idx}`,
+        channel: "WhatsApp" as const,
+        summary: "Contacto inicial enviado con ficha del vehículo.",
+        actorName: item.adv === "adv-1" ? "Sofía Morales" : item.adv === "adv-2" ? "Andrés Rincón" : "Camila Vega",
+        createdAt: "2026-12-14T10:00:00.000Z",
+      },
+    ],
+  })),
+  // 4 más en Nuevos / Cotizados (al día) + 3 históricos cerrados > 30 días (LD-26..LD-28)
+  {
+    id: "LD-22",
+    customerName: "Inversiones Sierra Alta",
+    phone: "+58 424-7004512",
+    email: "flotas@sierraalta.com",
+    source: "Referido",
+    interestedVehicleId: "VH-16",
+    stage: "Cotizado",
+    lossReason: null,
+    advisorId: "adv-3",
+    lastInteractionAt: "2026-12-14T12:00:00.000Z",
+    createdAt: "2026-12-14T09:00:00.000Z",
+    interactions: [
+      {
+        id: "INT-22",
+        channel: "Llamada",
+        summary: "Evaluando 2 camionetas para flotilla.",
+        actorName: "Camila Vega",
+        createdAt: "2026-12-14T12:00:00.000Z",
+      },
+    ],
+  },
+  {
+    id: "LD-23",
+    customerName: "Teresa Escalante",
+    phone: "+58 412-7120088",
+    email: "tescalante@correo.com",
+    source: "Sala de ventas",
+    interestedVehicleId: "VH-13",
+    stage: "Nuevo interesado",
+    lossReason: null,
+    advisorId: "adv-1",
+    lastInteractionAt: "2026-12-14T13:15:00.000Z",
+    createdAt: "2026-12-14T13:15:00.000Z",
+    interactions: [
+      {
+        id: "INT-23",
+        channel: "Visita",
+        summary: "Dejó sus datos en recepción.",
+        actorName: "Sofía Morales",
+        createdAt: "2026-12-14T13:15:00.000Z",
+      },
+    ],
+  },
+  {
+    id: "LD-24",
+    customerName: "Óscar Villalobos",
+    phone: "+58 414-7349900",
+    email: "ovillalobos@correo.com",
+    source: "Web",
+    interestedVehicleId: "VH-06",
+    stage: "Visita / Prueba de manejo",
+    lossReason: null,
+    advisorId: "adv-2",
+    lastInteractionAt: "2026-12-14T11:00:00.000Z",
+    createdAt: "2026-12-13T16:00:00.000Z",
+    interactions: [
+      {
+        id: "INT-24",
+        channel: "Visita",
+        summary: "Cita confirmada para hoy a las 4:00 PM.",
+        actorName: "Andrés Rincón",
+        createdAt: "2026-12-14T11:00:00.000Z",
+      },
+    ],
+  },
+  {
+    id: "LD-25",
+    customerName: "Claudia Peñuela",
+    phone: "+58 416-7901200",
+    email: "cpenuela@correo.com",
+    source: "Redes sociales",
+    interestedVehicleId: "VH-14",
+    stage: "Nuevo interesado",
+    lossReason: null,
+    advisorId: "adv-3",
+    lastInteractionAt: "2026-12-14T14:00:00.000Z",
+    createdAt: "2026-12-14T14:00:00.000Z",
+    interactions: [
+      {
+        id: "INT-25",
+        channel: "WhatsApp",
+        summary: "Escribió preguntando horario del concesionario.",
+        actorName: "Camila Vega",
+        createdAt: "2026-12-14T14:00:00.000Z",
+      },
+    ],
+  },
+  {
+    id: "LD-26",
+    customerName: "Julio Paredes (Histórico)",
+    phone: "+58 414-7000101",
+    email: "jparedes@correo.com",
+    source: "Sala de ventas",
+    interestedVehicleId: "VH-11",
+    stage: "Perdido",
+    lossReason: "Compró en competencia",
+    advisorId: "adv-1",
+    lastInteractionAt: "2026-10-30T15:00:00.000Z", // >30 días (oculto en Tablero 30d, visible en Lista)
+    createdAt: "2026-10-20T10:00:00.000Z",
+    interactions: [
+      {
+        id: "INT-26",
+        channel: "Llamada",
+        summary: "El cliente decidió otra opción en otra ciudad.",
+        actorName: "Sofía Morales",
+        createdAt: "2026-10-30T15:00:00.000Z",
+      },
+    ],
+  },
+  {
+    id: "LD-27",
+    customerName: "Miriam Cárdenas (Histórico)",
+    phone: "+58 424-7000202",
+    email: "mcardenas@correo.com",
+    source: "Web",
+    interestedVehicleId: "VH-12",
+    stage: "Perdido",
+    lossReason: "Sin respuesta",
+    advisorId: "adv-2",
+    lastInteractionAt: "2026-11-02T12:00:00.000Z", // >30 días
+    createdAt: "2026-10-25T10:00:00.000Z",
+    interactions: [
+      {
+        id: "INT-27",
+        channel: "WhatsApp",
+        summary: "Sin respuesta tras tres intentos de seguimiento.",
+        actorName: "Andrés Rincón",
+        createdAt: "2026-11-02T12:00:00.000Z",
+      },
+    ],
+  },
+  {
+    id: "LD-28",
+    customerName: "Servicios Cordillera (Histórico)",
+    phone: "+58 414-7000303",
+    email: "compras@cordillera.com",
+    source: "Referido",
+    interestedVehicleId: "VH-11",
+    stage: "Cerrado Ganado",
+    lossReason: null,
+    advisorId: "adv-2",
+    lastInteractionAt: "2026-10-20T16:00:00.000Z", // >30 días
+    createdAt: "2026-10-15T10:00:00.000Z",
+    interactions: [
+      {
+        id: "INT-28",
+        channel: "Visita",
+        summary: "Entrega cerrada satisfactoriamente.",
+        actorName: "Andrés Rincón",
+        createdAt: "2026-10-20T16:00:00.000Z",
+      },
+    ],
+  },
+];
+
+function buildExtraAuditLogs(): AuditEvent[] {
+  const events: AuditEvent[] = [];
+  const cats: AuditCategory[] = [
+    "Pago",
+    "Clientes",
+    "Taller",
+    "Vehículo",
+    "Trámites",
+    "Entrega",
+  ];
+  const roles = [
+    { role: "finance" as const, name: "Carolina Peñaloza" },
+    { role: "sales" as const, name: "Sofía Morales" },
+    { role: "pdi" as const, name: "Marcos Villamizar" },
+    { role: "legal" as const, name: "Elena Zambrano" },
+  ];
+
+  // 24 movimientos dentro de los últimos 7 días (total 29 con los base en 7 días -> Página 1/2 de 25)
+  for (let i = 0; i < 24; i += 1) {
+    const day = 14 - Math.floor(i / 4); // 2026-12-14 down to 2026-12-09 (todos <= 7 días)
+    const hour = 9 + (i % 7);
+    const actor = roles[i % roles.length];
+    const cat = cats[i % cats.length];
+    events.push({
+      id: `AUD-${String(7 + i).padStart(2, "0")}`,
+      category: cat,
+      action:
+        cat === "Pago"
+          ? `Pago confirmado (OP-${205 + (i % 10)})`
+          : cat === "Clientes"
+            ? "Seguimiento registrado con cliente"
+            : cat === "Taller"
+              ? `Punto de revisión completado (UND-${113 + (i % 4)})`
+              : cat === "Entrega"
+                ? `Vehículo entregado al cliente (OP-${205 + (i % 10)})`
+                : `Actualización operativa (UND-${110 + (i % 6)})`,
+      actorName: actor.name,
+      actorRole: actor.role,
+      entityType: cat === "Pago" ? "Pago" : cat === "Clientes" ? "Cliente" : "Vehículo",
+      entityId: cat === "Pago" ? `PAY-${306 + i}` : `UND-${110 + (i % 8)}`,
+      previousValue: "Pendiente",
+      newValue: "Completado",
+      createdAt: `2026-12-${String(day).padStart(2, "0")}T${String(hour).padStart(2, "0")}:15:00.000Z`,
+    });
+  }
+
+  // 8 movimientos entre 8 y 45 días atrás (para probar filtros de 30 días y Todo)
+  const oldDates = [
+    "2026-12-03T10:00:00.000Z",
+    "2026-11-30T14:20:00.000Z",
+    "2026-11-26T16:10:00.000Z",
+    "2026-11-22T09:45:00.000Z",
+    "2026-11-12T11:30:00.000Z",
+    "2026-11-05T15:00:00.000Z",
+    "2026-10-28T10:20:00.000Z",
+    "2026-10-20T16:00:00.000Z",
+  ];
+  oldDates.forEach((dt, idx) => {
+    events.push({
+      id: `AUD-${31 + idx}`,
+      category: idx % 2 === 0 ? "Entrega" : "Precio",
+      action:
+        idx % 2 === 0
+          ? `Acta de entrega histórica (OP-${212 + idx})`
+          : "Ajuste de tarifa mensual",
+      actorName: idx % 2 === 0 ? "Elena Zambrano" : "Valeria Duarte",
+      actorRole: idx % 2 === 0 ? "legal" : "manager",
+      entityType: idx % 2 === 0 ? "Operación" : "Política",
+      entityId: idx % 2 === 0 ? `OP-${212 + idx}` : "GLOBAL",
+      previousValue: "Anterior",
+      newValue: "Aplicado",
+      createdAt: dt,
+    });
+  });
+
+  return events;
+}
+
+const HISTORICAL_DATA = buildHistoricalDeliveredRecords();
+const EXTRA_AUDITS = buildExtraAuditLogs();
 
 export function createDmsSeed(): DmsState {
   return {
@@ -324,6 +1018,8 @@ export function createDmsSeed(): DmsState {
         soldOperationId: "OP-204",
         notes: "Venta de contado cerrada y entregada sin observaciones.",
       },
+      ...EXTRA_ACTIVE_VEHICLES,
+      ...HISTORICAL_DATA.vehicles,
     ],
     expenses: [
       {
@@ -625,6 +1321,7 @@ export function createDmsSeed(): DmsState {
           },
         ],
       },
+      ...EXTRA_LEADS,
     ],
     discountRequests: [
       {
@@ -761,6 +1458,7 @@ export function createDmsSeed(): DmsState {
         createdAt: "2026-11-18T12:00:00.000Z",
         deliveredAt: "2026-11-21T15:00:00.000Z",
       },
+      ...HISTORICAL_DATA.operations,
     ],
     payments: [
       {
@@ -848,6 +1546,7 @@ export function createDmsSeed(): DmsState {
         createdAt: "2026-11-18T12:30:00.000Z",
         verifiedAt: "2026-11-19T10:00:00.000Z",
       },
+      ...HISTORICAL_DATA.payments,
     ],
     installments: [
       {
@@ -913,6 +1612,7 @@ export function createDmsSeed(): DmsState {
         paidUsd: "0.00",
         status: "Al día",
       },
+      ...HISTORICAL_DATA.paidInstallments,
     ],
     commissions: [
       {
@@ -1039,6 +1739,7 @@ export function createDmsSeed(): DmsState {
         approvedByName: "Marcos Villamizar",
         approvedAt: "2026-11-20T15:00:00.000Z",
       },
+      ...HISTORICAL_DATA.pdi,
     ],
     legalDossiers: [
       {
@@ -1085,6 +1786,7 @@ export function createDmsSeed(): DmsState {
         notes: "Expediente cerrado completo.",
         updatedAt: "2026-11-21T14:30:00.000Z",
       },
+      ...HISTORICAL_DATA.legal,
     ],
     auditLogs: [
       {
@@ -1159,6 +1861,7 @@ export function createDmsSeed(): DmsState {
         newValue: "Perdido (Financiamiento rechazado)",
         createdAt: "2026-12-11T16:00:00.000Z",
       },
+      ...EXTRA_AUDITS,
     ],
     updatedAt: SEED_REFERENCE_NOW,
   };

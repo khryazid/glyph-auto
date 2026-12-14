@@ -1,17 +1,23 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import {
   Clock,
   LayoutGrid,
   List,
   MessageCircle,
   Plus,
+  Search,
   Send,
   Users,
 } from "lucide-react";
+import { ListPaginationBar } from "@/components/ListPaginationBar";
 import { NativeDialog } from "@/components/NativeDialog";
 import { SlideOverDrawer } from "@/components/SlideOverDrawer";
+import {
+  consultarClientesLista,
+  consultarClientesTableroPorEtapa,
+} from "@/lib/dms/queries";
 import { canReassignLeads } from "@/lib/dms/rbac";
 import { getLeadInactivityHours } from "@/lib/dms/rules";
 import {
@@ -34,23 +40,39 @@ import {
   type LossReason,
   type UserProfile,
 } from "@/lib/dms/types";
+import type { ModulePreset } from "./DmsApp";
 
 interface CrmViewProps {
   state: DmsState;
   currentUser: UserProfile;
+  initialPreset?: ModulePreset | null;
   onGoToQuoter: (vehicleId: string | null, leadId: string) => void;
   onNotify: (msg: string, isErr?: boolean) => void;
 }
 
+const LISTA_PAGE_LIMIT = 20;
+const BOARD_COL_LIMIT = 10;
+
 export function CrmView({
   state,
   currentUser,
+  initialPreset,
   onGoToQuoter,
   onNotify,
 }: CrmViewProps) {
-  const [viewMode, setViewMode] = useState<"lista" | "tablero">("tablero");
+  const [viewMode, setViewMode] = useState<"lista" | "tablero">(
+    initialPreset?.crmView ?? "tablero"
+  );
+  const [rapido, setRapido] = useState<"hoy" | "sin_respuesta" | "todos">(
+    initialPreset?.crmQuick ?? "todos"
+  );
   const [advisorFilter, setAdvisorFilter] = useState<string>("Todos");
+  const [search, setSearch] = useState("");
+  const [pagina, setPagina] = useState(1);
+  const [mobileBatches, setMobileBatches] = useState(1);
+  const [stageBatches, setStageBatches] = useState<Record<string, number>>({});
   const [selectedLeadId, setSelectedLeadId] = useState<string | null>(null);
+  const listTopRef = useRef<HTMLElement>(null);
 
   const [lossTargetLeadId, setLossTargetLeadId] = useState<string | null>(null);
   const [lossReason, setLossReason] = useState<LossReason>("Precio");
@@ -70,20 +92,68 @@ export function CrmView({
   >("WhatsApp");
   const [intSummary, setIntSummary] = useState("");
 
-  const scopedLeads = useMemo(() => {
-    if (currentUser.role === "sales" && currentUser.advisorId) {
-      return state.leads.filter((l) => l.advisorId === currentUser.advisorId);
-    }
-    if (advisorFilter !== "Todos") {
-      return state.leads.filter((l) => l.advisorId === advisorFilter);
-    }
-    return state.leads;
-  }, [state.leads, currentUser.role, currentUser.advisorId, advisorFilter]);
+  // Consultas paginadas preparadas para BD real
+  const desktopLista = useMemo(
+    () =>
+      consultarClientesLista(state, currentUser, {
+        busqueda: search,
+        filtros: {
+          rapido,
+          asesorId: advisorFilter,
+        },
+        pagina,
+        limitePorPagina: LISTA_PAGE_LIMIT,
+      }),
+    [state, currentUser, search, rapido, advisorFilter, pagina]
+  );
+
+  const mobileLista = useMemo(
+    () =>
+      consultarClientesLista(state, currentUser, {
+        busqueda: search,
+        filtros: {
+          rapido,
+          asesorId: advisorFilter,
+        },
+        pagina: 1,
+        limitePorPagina: LISTA_PAGE_LIMIT * mobileBatches,
+      }),
+    [state, currentUser, search, rapido, advisorFilter, mobileBatches]
+  );
+
+  const tableroPorEtapa = useMemo(() => {
+    return Object.fromEntries(
+      LEAD_STAGES.map((stage) => [
+        stage,
+        consultarClientesTableroPorEtapa(state, currentUser, stage, {
+          filtros: {
+            asesorId: advisorFilter,
+            ultimosDias:
+              stage === "Cerrado Ganado" || stage === "Perdido" ? 30 : 0,
+          },
+          pagina: 1,
+          limitePorPagina: BOARD_COL_LIMIT * (stageBatches[stage] ?? 1),
+        }),
+      ])
+    ) as Record<LeadStage, ReturnType<typeof consultarClientesTableroPorEtapa>>;
+  }, [state, currentUser, advisorFilter, stageBatches]);
 
   const selectedLead = useMemo(
-    () => scopedLeads.find((l) => l.id === selectedLeadId) ?? null,
-    [scopedLeads, selectedLeadId]
+    () => state.leads.find((l) => l.id === selectedLeadId) ?? null,
+    [state.leads, selectedLeadId]
   );
+
+  const resetPaging = () => {
+    setPagina(1);
+    setMobileBatches(1);
+  };
+
+  const resetListaFilters = () => {
+    setAdvisorFilter("Todos");
+    setRapido("todos");
+    setSearch("");
+    resetPaging();
+  };
 
   const handleStageAttempt = (leadId: string, nextStage: LeadStage) => {
     if (nextStage === "Perdido") {
@@ -175,12 +245,15 @@ export function CrmView({
   };
 
   return (
-    <div className="space-y-5">
-      <section className="rounded-2xl border border-slate-200/80 bg-white p-4 sm:p-5 space-y-4">
+    <div className="space-y-5 min-w-0">
+      <section
+        ref={listTopRef}
+        className="min-w-0 scroll-mt-20 rounded-2xl border border-slate-200/80 bg-white p-4 sm:p-5 space-y-4"
+      >
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <h1 className="font-display text-lg font-bold text-slate-900">
-              Seguimiento de clientes ({scopedLeads.length} interesados)
+              Seguimiento de clientes ({desktopLista.totalRegistros})
             </h1>
             <p className="text-xs text-slate-500">
               {currentUser.role === "sales"
@@ -194,7 +267,10 @@ export function CrmView({
               <select
                 aria-label="Filtrar por vendedor"
                 value={advisorFilter}
-                onChange={(e) => setAdvisorFilter(e.target.value)}
+                onChange={(e) => {
+                  setAdvisorFilter(e.target.value);
+                  resetPaging();
+                }}
                 className="min-h-[44px] rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-semibold text-slate-700"
               >
                 <option value="Todos">Todos los vendedores</option>
@@ -244,47 +320,80 @@ export function CrmView({
           </div>
         </div>
 
-        {scopedLeads.length === 0 ? (
-          <div className="rounded-2xl border border-dashed border-slate-200 bg-slate-50/70 p-8 text-center space-y-3">
-            <Users className="mx-auto h-7 w-7 text-slate-400" />
-            <div className="text-sm font-semibold text-slate-800">
-              No hay clientes interesados en este filtro
+        {/* Barra de búsqueda y filtros rápidos para Vista Lista */}
+        {viewMode === "lista" && (
+          <div className="flex flex-col gap-2.5 lg:flex-row lg:items-center lg:justify-between">
+            <div className="relative flex-1 lg:max-w-sm">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+              <input
+                type="search"
+                aria-label="Buscar cliente por nombre, teléfono o etapa"
+                value={search}
+                onChange={(e) => {
+                  setSearch(e.target.value);
+                  resetPaging();
+                }}
+                placeholder="Buscar cliente, teléfono o etapa..."
+                className="min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 pl-9 pr-3 text-xs focus:border-slate-900 focus:bg-white focus:outline-none"
+              />
             </div>
-            <p className="text-xs text-slate-500">
-              Puedes mostrar todos los vendedores o registrar un nuevo cliente.
-            </p>
-            <div className="flex flex-wrap justify-center gap-2">
-              {advisorFilter !== "Todos" && (
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(
+                [
+                  { id: "hoy", label: "Para atender hoy" },
+                  { id: "sin_respuesta", label: "Sin respuesta (+24h)" },
+                  { id: "todos", label: "Todos" },
+                ] as const
+              ).map((pill) => (
                 <button
+                  key={pill.id}
                   type="button"
-                  onClick={() => setAdvisorFilter("Todos")}
-                  className="min-h-[44px] rounded-xl border border-slate-300 bg-white px-4 text-xs font-semibold text-slate-800"
+                  onClick={() => {
+                    setRapido(pill.id);
+                    resetPaging();
+                  }}
+                  className={`min-h-[38px] rounded-xl px-3 text-xs font-semibold transition-colors ${
+                    rapido === pill.id
+                      ? "bg-slate-900 text-white"
+                      : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                  }`}
                 >
-                  Ver todos los vendedores
+                  {pill.label}
                 </button>
-              )}
-              <button
-                type="button"
-                onClick={() => setCreateOpen(true)}
-                className="min-h-[44px] rounded-xl bg-slate-900 px-4 text-xs font-semibold text-white"
-              >
-                + Nuevo cliente
-              </button>
+              ))}
             </div>
           </div>
-        ) : viewMode === "tablero" ? (
+        )}
+
+        {viewMode === "tablero" ? (
           <div className="flex flex-col gap-3 md:flex-row md:overflow-x-auto pb-2">
             {LEAD_STAGES.map((stage) => {
-              const colLeads = scopedLeads.filter((l) => l.stage === stage);
+              const colQuery = tableroPorEtapa[stage];
+              const colLeads = colQuery.elementos;
+              const quedanCol = Math.max(
+                0,
+                colQuery.totalRegistros - colLeads.length
+              );
+              const isClosed30d =
+                stage === "Cerrado Ganado" || stage === "Perdido";
+
               return (
                 <div
                   key={stage}
                   className={`w-full md:w-64 shrink-0 rounded-2xl border p-3 space-y-2.5 ${LEAD_STAGE_CARD_STYLE[stage]}`}
                 >
-                  <div className="flex items-center justify-between text-xs font-bold text-slate-900">
-                    <span>{stage}</span>
+                  <div className="flex items-center justify-between gap-2 text-xs font-bold text-slate-900">
+                    <div>
+                      <span>{stage}</span>
+                      {isClosed30d && (
+                        <div className="text-[10px] font-normal text-slate-500">
+                          Últimos 30 días
+                        </div>
+                      )}
+                    </div>
                     <span className="rounded-full bg-white px-2 py-0.5 text-[10px] font-bold">
-                      {colLeads.length}
+                      {colQuery.totalRegistros}
                     </span>
                   </div>
 
@@ -376,17 +485,58 @@ export function CrmView({
                           </article>
                         );
                       })}
+
+                      {quedanCol > 0 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setStageBatches((prev) => ({
+                              ...prev,
+                              [stage]: (prev[stage] ?? 1) + 1,
+                            }))
+                          }
+                          className="min-h-[40px] w-full rounded-xl border border-slate-300 bg-white px-3 text-[11px] font-semibold text-slate-800 hover:bg-slate-50"
+                        >
+                          Mostrar más en esta etapa ({quedanCol})
+                        </button>
+                      )}
                     </div>
                   )}
                 </div>
               );
             })}
           </div>
+        ) : desktopLista.totalRegistros === 0 ? (
+          <div className="rounded-2xl border border-dashed border-slate-200 bg-slate-50/70 p-8 text-center space-y-3">
+            <Users className="mx-auto h-7 w-7 text-slate-400" />
+            <div className="text-sm font-semibold text-slate-800">
+              No hay clientes con ese filtro
+            </div>
+            <p className="text-xs text-slate-500">
+              Limpia los filtros o registra un cliente interesado nuevo.
+            </p>
+            <div className="flex flex-wrap justify-center gap-2">
+              <button
+                type="button"
+                onClick={resetListaFilters}
+                className="min-h-[44px] rounded-xl border border-slate-300 bg-white px-4 text-xs font-semibold text-slate-800"
+              >
+                Ver todos
+              </button>
+              <button
+                type="button"
+                onClick={() => setCreateOpen(true)}
+                className="min-h-[44px] rounded-xl bg-slate-900 px-4 text-xs font-semibold text-white"
+              >
+                + Nuevo cliente
+              </button>
+            </div>
+          </div>
         ) : (
           <>
             {/* CELULAR (<768px): Tarjetas limpias */}
             <div className="grid grid-cols-1 gap-3 md:hidden">
-              {scopedLeads.map((lead) => {
+              {mobileLista.elementos.map((lead) => {
                 const inactiveHours = getLeadInactivityHours(
                   lead,
                   state.referenceNowIso
@@ -400,8 +550,8 @@ export function CrmView({
                     className="min-w-0 rounded-2xl border border-slate-200 bg-white p-4 space-y-2.5 text-xs"
                   >
                     <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <div className="text-sm font-bold text-slate-900">
+                      <div className="min-w-0">
+                        <div className="truncate text-sm font-bold text-slate-900">
                           {lead.customerName}
                         </div>
                         <div className="text-[11px] text-slate-500">
@@ -409,7 +559,7 @@ export function CrmView({
                         </div>
                       </div>
                       <span
-                        className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${LEAD_STAGE_BADGE[lead.stage]}`}
+                        className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-semibold ${LEAD_STAGE_BADGE[lead.stage]}`}
                       >
                         {lead.stage}
                       </span>
@@ -451,7 +601,7 @@ export function CrmView({
               })}
             </div>
 
-            {/* TABLET Y PC (>=768px): Tabla amplia */}
+            {/* TABLET Y PC (>=768px): 20 clientes por página */}
             <div className="hidden md:block overflow-x-auto rounded-xl border border-slate-200">
               <table className="w-full border-collapse text-left">
                 <caption className="sr-only">
@@ -468,7 +618,7 @@ export function CrmView({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-xs bg-white">
-                  {scopedLeads.map((lead) => {
+                  {desktopLista.elementos.map((lead) => {
                     const inactiveHours = getLeadInactivityHours(
                       lead,
                       state.referenceNowIso
@@ -555,11 +705,23 @@ export function CrmView({
                 </tbody>
               </table>
             </div>
+
+            <ListPaginationBar
+              paginaActual={desktopLista.paginaActual}
+              totalPaginas={desktopLista.totalPaginas}
+              totalRegistros={desktopLista.totalRegistros}
+              limitePorPagina={LISTA_PAGE_LIMIT}
+              mostradosEnMovil={mobileLista.elementos.length}
+              etiqueta="clientes"
+              scrollTargetRef={listTopRef}
+              onCambiarPagina={setPagina}
+              onMostrarMasMovil={() => setMobileBatches((prev) => prev + 1)}
+            />
           </>
         )}
       </section>
 
-      {/* Panel lateral derecho (PC/Tablet) / Hoja inferior (Móvil): Ficha del cliente */}
+      {/* Panel lateral derecho / Hoja inferior: Ficha del cliente */}
       <SlideOverDrawer
         open={Boolean(selectedLead)}
         onClose={() => setSelectedLeadId(null)}
@@ -762,7 +924,6 @@ export function CrmView({
         maxWidthClass="md:max-w-lg"
       >
         <form onSubmit={handleCreateLead} className="grid gap-3 sm:grid-cols-2">
-          {createOpen && null}
           <label className="text-xs sm:col-span-2">
             <span className="font-semibold text-slate-700">
               Nombre completo *

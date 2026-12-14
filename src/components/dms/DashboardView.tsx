@@ -23,6 +23,11 @@ import {
 import Decimal from "decimal.js";
 import { formatLocal, formatUsd, toDecimal, usdToLocal } from "@/lib/dms/money";
 import {
+  consultarClientesLista,
+  consultarCuotas,
+  consultarVehiculos,
+} from "@/lib/dms/queries";
+import {
   canApproveDiscounts,
   canViewFinancialCosts,
   projectVehicleForRole,
@@ -33,17 +38,17 @@ import {
 } from "@/lib/dms/rules";
 import { reviewDiscountRequestService } from "@/lib/dms/service";
 import {
-  ADVISORS,
   LEAD_STAGES,
   type DmsModule,
   type DmsState,
   type UserProfile,
 } from "@/lib/dms/types";
+import type { ModulePreset } from "./DmsApp";
 
 interface DashboardViewProps {
   state: DmsState;
   currentUser: UserProfile;
-  onNavigate: (mod: DmsModule) => void;
+  onNavigate: (mod: DmsModule, preset?: ModulePreset) => void;
   onNotify: (msg: string, isErr?: boolean) => void;
 }
 
@@ -81,27 +86,50 @@ export function DashboardView({
     return state.leads;
   }, [state.leads, currentUser.role, currentUser.advisorId]);
 
-  const staleLeads = useMemo(
+  // Máximo 5 elementos priorizados por urgencia en cada bloque
+  const urgentLeadsQuery = useMemo(
     () =>
-      scopedLeads.filter(
-        (l) => getLeadInactivityHours(l, state.referenceNowIso) > 24
-      ),
-    [scopedLeads, state.referenceNowIso]
+      consultarClientesLista(state, currentUser, {
+        filtros: { rapido: "sin_respuesta" },
+        pagina: 1,
+        limitePorPagina: 5,
+      }),
+    [state, currentUser]
   );
 
-  const agingYellow = useMemo(
-    () => projectedVehicles.filter((p) => p.agingAlert === "yellow"),
-    [projectedVehicles]
+  const agingVehiclesQuery = useMemo(
+    () =>
+      consultarVehiculos(state, currentUser, {
+        filtros: { pestana: "activos", soloEnvejecidos: true },
+        pagina: 1,
+        limitePorPagina: 5,
+        ordenarPor: "antiguedad_desc",
+      }),
+    [state, currentUser]
   );
 
-  const agingRed = useMemo(
-    () => projectedVehicles.filter((p) => p.agingAlert === "red"),
-    [projectedVehicles]
+  const urgentInstallmentsQuery = useMemo(
+    () =>
+      consultarCuotas(state, {
+        filtros: { pestana: "activas" },
+        pagina: 1,
+        limitePorPagina: 5,
+      }),
+    [state]
   );
 
-  const overdueInstallments = useMemo(
-    () => state.installments.filter((i) => i.status === "Vencida"),
+  const overdueInstallmentsCount = useMemo(
+    () => state.installments.filter((i) => i.status === "Vencida").length,
     [state.installments]
+  );
+
+  const agingRedCount = useMemo(
+    () => projectedVehicles.filter((p) => p.agingAlert === "red").length,
+    [projectedVehicles]
+  );
+  const agingYellowCount = useMemo(
+    () => projectedVehicles.filter((p) => p.agingAlert === "yellow").length,
+    [projectedVehicles]
   );
 
   const pendingDiscounts = useMemo(
@@ -109,11 +137,16 @@ export function DashboardView({
     [state.discountRequests]
   );
 
-  const pendingPayments = useMemo(
+  const pendingPaymentsCount = useMemo(
     () =>
-      state.payments.filter((p) => p.status === "Pendiente de Verificación"),
+      state.payments.filter((p) => p.status === "Pendiente de Verificación")
+        .length,
     [state.payments]
   );
+
+  const pendingDeliveryOps = useMemo(() => {
+    return state.operations.filter((op) => !op.deliveredAt);
+  }, [state.operations]);
 
   const financialStats = useMemo(() => {
     if (!canViewFinancialCosts(currentUser.role)) return null;
@@ -148,10 +181,10 @@ export function DashboardView({
   }, [currentUser.role, state.payments, state.operations, projectedVehicles]);
 
   const profitChartData = useMemo(() => {
-    return state.operations.map((op) => {
+    return state.operations.slice(0, 8).map((op) => {
       const veh = state.vehicles.find((v) => v.id === op.vehicleId);
       return {
-        name: veh ? `${veh.stockCode}` : op.id,
+        name: veh ? veh.stockCode : op.id,
         ganancia: Number(op.netProfitSnapshotUsd),
       };
     });
@@ -177,24 +210,6 @@ export function DashboardView({
     }));
   }, [state.installments]);
 
-  const advisorPerformance = useMemo(() => {
-    return ADVISORS.map((adv) => {
-      const advLeads = state.leads.filter((l) => l.advisorId === adv.id);
-      const advReserved = state.vehicles.filter(
-        (v) => v.status === "Reservado" && v.reservedByAdvisorId === adv.id
-      ).length;
-      const advSales = state.operations.filter(
-        (op) => op.advisorId === adv.id
-      ).length;
-      return {
-        ...adv,
-        leadsCount: advLeads.length,
-        reservedCount: advReserved,
-        salesCount: advSales,
-      };
-    });
-  }, [state.leads, state.vehicles, state.operations]);
-
   const handleReviewDiscount = (
     reqId: string,
     decision: "Aprobada" | "Rechazada"
@@ -214,14 +229,14 @@ export function DashboardView({
 
   return (
     <div className="space-y-6">
-      {/* Encabezado y una acción principal */}
+      {/* Encabezado y acción principal */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h1 className="font-display text-xl font-bold tracking-tight text-slate-900">
             Resumen del día
           </h1>
           <p className="text-xs text-slate-500">
-            Lo más importante de tu área hoy en {state.dealershipName}.
+            Lo más urgente de tu área hoy en {state.dealershipName}.
           </p>
         </div>
         <button
@@ -248,24 +263,26 @@ export function DashboardView({
         </button>
       </div>
 
-      {/* Alertas del día */}
+      {/* Accesos de alertas superiores */}
       <section
         aria-label="Avisos importantes"
         className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4"
       >
         <button
           type="button"
-          onClick={() => onNavigate("crm")}
+          onClick={() =>
+            onNavigate("crm", { crmView: "lista", crmQuick: "sin_respuesta" })
+          }
           className="flex min-h-[64px] items-start gap-3 rounded-2xl border border-amber-200 bg-amber-50/70 p-3.5 text-left hover:bg-amber-100/60 transition-colors"
         >
           <Clock className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
           <div>
             <div className="text-xs font-bold text-amber-950 tabular-nums">
-              {staleLeads.length} clientes sin respuesta (+24h)
+              {urgentLeadsQuery.totalRegistros} clientes sin respuesta (+24h)
             </div>
             <div className="mt-0.5 text-[11px] text-amber-800">
-              {staleLeads.length > 0
-                ? `${staleLeads[0].customerName} (${getLeadInactivityHours(staleLeads[0], state.referenceNowIso)}h)`
+              {urgentLeadsQuery.elementos[0]
+                ? `${urgentLeadsQuery.elementos[0].customerName} (${getLeadInactivityHours(urgentLeadsQuery.elementos[0], state.referenceNowIso)}h)`
                 : "Todos atendidos al día"}
             </div>
           </div>
@@ -273,16 +290,21 @@ export function DashboardView({
 
         <button
           type="button"
-          onClick={() => onNavigate("inventory")}
+          onClick={() =>
+            onNavigate("inventory", {
+              inventoryTab: "activos",
+              inventoryAgingOnly: true,
+            })
+          }
           className="flex min-h-[64px] items-start gap-3 rounded-2xl border border-rose-200 bg-rose-50/70 p-3.5 text-left hover:bg-rose-100/60 transition-colors"
         >
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-rose-700" />
           <div>
             <div className="text-xs font-bold text-rose-950 tabular-nums">
-              {agingRed.length} con +60 días · {agingYellow.length} con +45 días
+              {agingRedCount} con +60 días · {agingYellowCount} con +45 días
             </div>
             <div className="mt-0.5 text-[11px] text-rose-800">
-              Carros en patio que conviene mover pronto
+              Carros en patio con prioridad de venta
             </div>
           </div>
         </button>
@@ -294,7 +316,10 @@ export function DashboardView({
               onNavigate(
                 currentUser.role === "pdi" || currentUser.role === "legal"
                   ? "delivery"
-                  : "finance"
+                  : "finance",
+                currentUser.role === "pdi" || currentUser.role === "legal"
+                  ? { deliveryTab: "activa" }
+                  : { financeTab: "installments" }
               )
             }
             className="flex min-h-[64px] items-start gap-3 rounded-2xl border border-slate-200/80 bg-white p-3.5 text-left hover:bg-slate-50 transition-colors"
@@ -302,11 +327,11 @@ export function DashboardView({
             <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
             <div>
               <div className="text-xs font-bold text-slate-900 tabular-nums">
-                {overdueInstallments.length} cuota vencida ·{" "}
-                {pendingPayments.length} pago por confirmar
+                {overdueInstallmentsCount} cuota vencida ·{" "}
+                {pendingPaymentsCount} pago por confirmar
               </div>
               <div className="mt-0.5 text-[11px] text-slate-500">
-                Revisar cuotas atrasadas y pagos pendientes
+                Revisar cuotas atrasadas y pagos
               </div>
             </div>
           </button>
@@ -402,13 +427,11 @@ export function DashboardView({
               en seguimiento
             </div>
             <div className="mt-1 text-[11px] text-slate-500">
-              {state.operations.filter((o) => !o.deliveredAt).length} entregas en
-              proceso
+              {pendingDeliveryOps.length} entregas en proceso
             </div>
           </article>
         </section>
       ) : (
-        /* Tarjetas sin costos internos para Vendedor / Patio y Taller / Trámites */
         <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           <article className="rounded-2xl border border-slate-200/80 bg-white p-4">
             <div className="text-xs font-medium text-slate-500">
@@ -429,7 +452,7 @@ export function DashboardView({
                         v.status === "En preparación" ||
                         v.status === "En Tránsito"
                     ).length
-                  : state.operations.filter((o) => !o.deliveredAt).length}
+                  : pendingDeliveryOps.length}
             </div>
           </article>
 
@@ -469,89 +492,193 @@ export function DashboardView({
         </section>
       )}
 
-      {/* Gráfica única enfocada + Panel de decisiones */}
+      {/* Bloques de tareas urgentes: máximo 5 por lista + "Ver todos (X)" */}
       <div className="grid gap-5 lg:grid-cols-12">
-        <section className="lg:col-span-7 rounded-2xl border border-slate-200/80 bg-white p-5">
-          <div>
-            <h2 className="font-display text-sm font-bold text-slate-900">
-              {currentUser.role === "owner"
-                ? "Ganancia real por cada carro vendido"
-                : currentUser.role === "finance"
-                  ? "Estado de las cuotas por cobrar"
-                  : "Avance de clientes por etapa"}
-            </h2>
-            <p className="text-xs text-slate-500">
-              {currentUser.role === "owner"
-                ? "Calculado automáticamente al restar compra, taller, trámites y comisiones."
-                : currentUser.role === "finance"
-                  ? "Resumen rápido de cuotas al día, por vencer y vencidas."
-                  : "Cuántos clientes hay en cada paso de la venta."}
-            </p>
-          </div>
-
-          <div className="mt-4 h-64 w-full">
-            {isClient ? (
-              <ResponsiveContainer width="100%" height="100%">
-                {currentUser.role === "owner" ? (
-                  <BarChart data={profitChartData}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
-                    <XAxis dataKey="name" tick={{ fontSize: 11 }} />
-                    <YAxis tick={{ fontSize: 11 }} />
-                    <Tooltip
-                      formatter={(value) => formatUsd(Number(value ?? 0))}
-                    />
-                    <Bar dataKey="ganancia" radius={[6, 6, 0, 0]} fill="#0f172a">
-                      {profitChartData.map((_, i) => (
-                        <Cell
-                          key={i}
-                          fill={i % 2 === 0 ? "#0f172a" : "#1e40af"}
-                        />
-                      ))}
-                    </Bar>
-                  </BarChart>
-                ) : currentUser.role === "finance" ? (
-                  <BarChart data={collectionChartData}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
-                    <XAxis dataKey="status" tick={{ fontSize: 11 }} />
-                    <YAxis allowDecimals={false} tick={{ fontSize: 11 }} />
-                    <Tooltip />
-                    <Bar dataKey="cantidad" radius={[6, 6, 0, 0]}>
-                      {collectionChartData.map((item) => (
-                        <Cell
-                          key={item.status}
-                          fill={
-                            item.status === "Vencida"
-                              ? "#dc2626"
-                              : item.status === "Por vencer"
-                                ? "#d97706"
-                                : item.status === "Pagada"
-                                  ? "#16a34a"
-                                  : "#1e40af"
-                          }
-                        />
-                      ))}
-                    </Bar>
-                  </BarChart>
-                ) : (
-                  <BarChart data={funnelChartData}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
-                    <XAxis dataKey="stage" tick={{ fontSize: 10 }} />
-                    <YAxis allowDecimals={false} tick={{ fontSize: 11 }} />
-                    <Tooltip />
-                    <Bar dataKey="total" fill="#1e3a8a" radius={[6, 6, 0, 0]} />
-                  </BarChart>
-                )}
-              </ResponsiveContainer>
-            ) : (
-              <div className="h-full w-full rounded-xl bg-slate-50 flex items-center justify-center text-xs text-slate-400">
-                Cargando resumen visual...
+        {/* Bloque urgente principal (máx 5 ítems) */}
+        <section className="lg:col-span-6 rounded-2xl border border-slate-200/80 bg-white p-5 space-y-3">
+          {currentUser.role === "finance" ? (
+            <>
+              <div className="flex items-center justify-between">
+                <h2 className="font-display text-sm font-bold text-slate-900">
+                  Cuotas más urgentes por cobrar
+                </h2>
+                <span className="text-xs text-slate-500">
+                  Máx. 5 más urgentes
+                </span>
               </div>
-            )}
-          </div>
+              {urgentInstallmentsQuery.elementos.length === 0 ? (
+                <p className="rounded-xl border border-dashed border-slate-200 p-4 text-xs text-slate-500">
+                  No hay cuotas pendientes por cobrar.
+                </p>
+              ) : (
+                <div className="space-y-2">
+                  {urgentInstallmentsQuery.elementos.map((ins) => {
+                    const op = state.operations.find(
+                      (o) => o.id === ins.operationId
+                    );
+                    return (
+                      <div
+                        key={ins.id}
+                        className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 text-xs"
+                      >
+                        <div>
+                          <div className="font-bold text-slate-900">
+                            {op?.customerName ?? ins.operationId} · Cuota #
+                            {ins.number}
+                          </div>
+                          <div className="text-[11px] text-slate-500">
+                            Vence {ins.dueDate} · {ins.status}
+                          </div>
+                        </div>
+                        <span className="font-mono font-bold text-slate-900 tabular-nums">
+                          {formatUsd(ins.amountUsd)}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+              <button
+                type="button"
+                onClick={() =>
+                  onNavigate("finance", { financeTab: "installments" })
+                }
+                className="inline-flex min-h-[40px] items-center gap-1.5 text-xs font-semibold text-blue-900 hover:underline"
+              >
+                <span>
+                  Ver todos ({urgentInstallmentsQuery.totalRegistros})
+                </span>
+                <ArrowRight className="h-3.5 w-3.5" />
+              </button>
+            </>
+          ) : currentUser.role === "legal" || currentUser.role === "pdi" ? (
+            <>
+              <div className="flex items-center justify-between">
+                <h2 className="font-display text-sm font-bold text-slate-900">
+                  Entregas y taller pendientes
+                </h2>
+                <span className="text-xs text-slate-500">Máx. 5 activos</span>
+              </div>
+              <div className="space-y-2">
+                {pendingDeliveryOps.slice(0, 5).map((op) => {
+                  const pdi = state.pdiChecklists.find(
+                    (p) => p.vehicleId === op.vehicleId
+                  );
+                  const legal = state.legalDossiers.find(
+                    (l) => l.operationId === op.id
+                  );
+                  const gate = evaluateDeliveryGate(
+                    op,
+                    state.payments,
+                    pdi,
+                    legal
+                  );
+                  return (
+                    <div
+                      key={op.id}
+                      className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 text-xs"
+                    >
+                      <div>
+                        <div className="font-bold text-slate-900">
+                          {op.customerName}
+                        </div>
+                        <div className="text-[11px] text-slate-500">
+                          Pago: {gate.financeOk ? "Confirmado" : "Pendiente"} ·
+                          Taller: {gate.pdiCompletedCount} de 5 · Trámites:{" "}
+                          {gate.legalCompletedCount} de 5
+                        </div>
+                      </div>
+                      <span
+                        className={`rounded-full px-2.5 py-0.5 text-[10px] font-semibold ${
+                          gate.canDeliver
+                            ? "bg-emerald-100 text-emerald-800"
+                            : "bg-amber-100 text-amber-800"
+                        }`}
+                      >
+                        {gate.canDeliver ? "Listo" : "Pendiente"}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+              <button
+                type="button"
+                onClick={() =>
+                  onNavigate("delivery", { deliveryTab: "activa" })
+                }
+                className="inline-flex min-h-[40px] items-center gap-1.5 text-xs font-semibold text-blue-900 hover:underline"
+              >
+                <span>Ver todos ({pendingDeliveryOps.length})</span>
+                <ArrowRight className="h-3.5 w-3.5" />
+              </button>
+            </>
+          ) : (
+            <>
+              <div className="flex items-center justify-between">
+                <h2 className="font-display text-sm font-bold text-slate-900">
+                  Clientes sin respuesta (+24h)
+                </h2>
+                <span className="text-xs text-slate-500">Máx. 5 urgentes</span>
+              </div>
+              {urgentLeadsQuery.elementos.length === 0 ? (
+                <p className="rounded-xl border border-dashed border-slate-200 p-4 text-xs text-slate-500">
+                  Todos tus clientes están atendidos al día.
+                </p>
+              ) : (
+                <div className="space-y-2">
+                  {urgentLeadsQuery.elementos.map((lead) => {
+                    const hrs = getLeadInactivityHours(
+                      lead,
+                      state.referenceNowIso
+                    );
+                    const veh = state.vehicles.find(
+                      (v) => v.id === lead.interestedVehicleId
+                    );
+                    return (
+                      <div
+                        key={lead.id}
+                        className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 text-xs"
+                      >
+                        <div className="min-w-0">
+                          <div className="truncate font-bold text-slate-900">
+                            {lead.customerName}
+                          </div>
+                          <div className="truncate text-[11px] text-slate-500">
+                            {veh
+                              ? `${veh.brand} ${veh.model}`
+                              : "Por definir"}{" "}
+                            · {lead.stage}
+                          </div>
+                        </div>
+                        <span className="shrink-0 rounded-full bg-rose-100 px-2.5 py-0.5 text-[10px] font-semibold text-rose-700">
+                          Hace {hrs}h
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+              <button
+                type="button"
+                onClick={() =>
+                  onNavigate("crm", {
+                    crmView: "lista",
+                    crmQuick: "sin_respuesta",
+                  })
+                }
+                className="inline-flex min-h-[40px] items-center gap-1.5 text-xs font-semibold text-blue-900 hover:underline"
+              >
+                <span>Ver todos ({urgentLeadsQuery.totalRegistros})</span>
+                <ArrowRight className="h-3.5 w-3.5" />
+              </button>
+            </>
+          )}
         </section>
 
-        <section className="lg:col-span-5 rounded-2xl border border-slate-200/80 bg-white p-5 space-y-4">
-          {canApproveDiscounts(currentUser.role) ? (
+        {/* Segundo bloque de prioridades (Carros envejecidos / Descuentos) */}
+        <section className="lg:col-span-6 rounded-2xl border border-slate-200/80 bg-white p-5 space-y-4">
+          {canApproveDiscounts(currentUser.role) &&
+          pendingDiscounts.length > 0 ? (
             <>
               <div className="flex items-center justify-between">
                 <h2 className="font-display text-sm font-bold text-slate-900">
@@ -559,217 +686,206 @@ export function DashboardView({
                 </h2>
                 <button
                   type="button"
-                  onClick={() => onNavigate("finance")}
+                  onClick={() => onNavigate("finance", { financeTab: "policy" })}
                   className="text-xs font-semibold text-blue-900 hover:underline inline-flex items-center gap-1"
                 >
                   <span>Reglas y topes</span>
                   <ArrowRight className="h-3 w-3" />
                 </button>
               </div>
-              {pendingDiscounts.length === 0 ? (
-                <p className="rounded-xl border border-dashed border-slate-200 p-4 text-xs text-slate-500">
-                  No tienes descuentos pendientes por revisar.
-                </p>
-              ) : (
-                <div className="space-y-3">
-                  {pendingDiscounts.map((req) => {
-                    const veh = state.vehicles.find(
-                      (v) => v.id === req.vehicleId
-                    );
-                    return (
-                      <div
-                        key={req.id}
-                        className="rounded-xl border border-slate-200 bg-slate-50/80 p-3.5 text-xs space-y-2"
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="font-bold text-slate-900">
-                            {veh
-                              ? `${veh.brand} ${veh.model} (${veh.stockCode})`
-                              : req.vehicleId}
-                          </span>
-                          <span className="rounded-full bg-amber-100 px-2 py-0.5 font-mono text-[10px] font-bold text-amber-900">
-                            -{req.requestedPct}%
-                          </span>
-                        </div>
-                        <div className="text-[11px] text-slate-600">
-                          Vendedor: <strong>{req.advisorName}</strong> ·
-                          Precio con descuento:{" "}
-                          <span className="font-mono font-bold tabular-nums text-slate-900">
-                            {formatUsd(req.requestedPriceUsd)}
-                          </span>
-                        </div>
-                        <p className="text-[11px] italic text-slate-500">
-                          &ldquo;{req.reason}&rdquo;
-                        </p>
-                        <div className="flex items-center gap-2 pt-1">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              handleReviewDiscount(req.id, "Aprobada")
-                            }
-                            className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1 rounded-xl bg-emerald-600 py-2 text-xs font-semibold text-white hover:bg-emerald-700"
-                          >
-                            <Check className="h-3.5 w-3.5" />
-                            <span>Aprobar</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              handleReviewDiscount(req.id, "Rechazada")
-                            }
-                            className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1 rounded-xl border border-rose-200 bg-rose-50 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-100"
-                          >
-                            <X className="h-3.5 w-3.5" />
-                            <span>Rechazar</span>
-                          </button>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-
-              {currentUser.role === "manager" && (
-                <div className="border-t border-slate-100 pt-3">
-                  <h3 className="text-xs font-bold uppercase tracking-wide text-slate-500">
-                    Actividad por vendedor
-                  </h3>
-                  <div className="mt-2 space-y-1.5">
-                    {advisorPerformance.map((adv) => (
-                      <div
-                        key={adv.id}
-                        className="flex items-center justify-between rounded-xl bg-slate-50 px-3 py-2 text-xs"
-                      >
-                        <span className="font-semibold text-slate-900">
-                          {adv.name}
+              <div className="space-y-2.5">
+                {pendingDiscounts.slice(0, 5).map((req) => {
+                  const veh = state.vehicles.find(
+                    (v) => v.id === req.vehicleId
+                  );
+                  return (
+                    <div
+                      key={req.id}
+                      className="rounded-xl border border-slate-200 bg-slate-50/80 p-3.5 text-xs space-y-2"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-bold text-slate-900">
+                          {veh
+                            ? `${veh.brand} ${veh.model} (${veh.stockCode})`
+                            : req.vehicleId}
                         </span>
-                        <span className="font-mono text-[11px] tabular-nums text-slate-600">
-                          {adv.leadsCount} clientes · {adv.reservedCount}{" "}
-                          apartados · {adv.salesCount} ventas
+                        <span className="rounded-full bg-amber-100 px-2 py-0.5 font-mono text-[10px] font-bold text-amber-900">
+                          -{req.requestedPct}%
                         </span>
                       </div>
-                    ))}
-                  </div>
-                </div>
-              )}
+                      <div className="text-[11px] text-slate-600">
+                        Vendedor: <strong>{req.advisorName}</strong> · Con
+                        descuento:{" "}
+                        <span className="font-mono font-bold tabular-nums text-slate-900">
+                          {formatUsd(req.requestedPriceUsd)}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleReviewDiscount(req.id, "Aprobada")
+                          }
+                          className="inline-flex min-h-[40px] flex-1 items-center justify-center gap-1 rounded-xl bg-emerald-600 text-xs font-semibold text-white hover:bg-emerald-700"
+                        >
+                          <Check className="h-3.5 w-3.5" />
+                          <span>Aprobar</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleReviewDiscount(req.id, "Rechazada")
+                          }
+                          className="inline-flex min-h-[40px] flex-1 items-center justify-center gap-1 rounded-xl border border-rose-200 bg-rose-50 text-xs font-semibold text-rose-700 hover:bg-rose-100"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                          <span>Rechazar</span>
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
             </>
           ) : (
             <>
-              <h2 className="font-display text-sm font-bold text-slate-900">
-                Tus pendientes de hoy
-              </h2>
-              <div className="space-y-3 text-xs">
-                {currentUser.role === "sales" && (
-                  <>
-                    <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5">
-                      <div className="font-bold text-slate-900">
-                        Clientes sin contacto hace más de 24 horas:{" "}
-                        {staleLeads.length}
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => onNavigate("crm")}
-                        className="mt-2 inline-flex min-h-[36px] items-center gap-1 font-semibold text-blue-900 underline"
-                      >
-                        <span>Ir a mis clientes</span>
-                        <ArrowRight className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                    <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5">
-                      <div className="font-bold text-slate-900">
-                        Tus solicitudes de descuento
-                      </div>
-                      <div className="mt-1.5 space-y-1">
-                        {state.discountRequests
-                          .filter((d) => d.advisorId === currentUser.advisorId)
-                          .map((d) => {
-                            const veh = state.vehicles.find(
-                              (v) => v.id === d.vehicleId
-                            );
-                            return (
-                              <div
-                                key={d.id}
-                                className="flex justify-between text-[11px]"
-                              >
-                                <span>
-                                  {veh
-                                    ? `${veh.brand} ${veh.model}`
-                                    : d.vehicleId}{" "}
-                                  (-{d.requestedPct}%)
-                                </span>
-                                <span className="font-bold">{d.status}</span>
-                              </div>
-                            );
-                          })}
-                      </div>
-                    </div>
-                  </>
-                )}
-
-                {(currentUser.role === "legal" ||
-                  currentUser.role === "pdi" ||
-                  currentUser.role === "finance") &&
-                  state.operations
-                    .filter((op) => !op.deliveredAt)
-                    .map((op) => {
-                      const pdi = state.pdiChecklists.find(
-                        (p) => p.vehicleId === op.vehicleId
-                      );
-                      const legal = state.legalDossiers.find(
-                        (l) => l.operationId === op.id
-                      );
-                      const gate = evaluateDeliveryGate(
-                        op,
-                        state.payments,
-                        pdi,
-                        legal
-                      );
-                      return (
-                        <div
-                          key={op.id}
-                          className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 space-y-2"
-                        >
-                          <div className="flex items-center justify-between font-bold text-slate-900">
-                            <span>{op.customerName}</span>
-                            <span
-                              className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
-                                gate.canDeliver
-                                  ? "bg-emerald-100 text-emerald-800"
-                                  : "bg-amber-100 text-amber-800"
-                              }`}
-                            >
-                              {gate.canDeliver
-                                ? "Listo para entregar"
-                                : "Faltan pasos"}
-                            </span>
-                          </div>
-                          <div className="text-[11px] text-slate-600">
-                            Pago: {gate.financeOk ? "Confirmado" : "Pendiente"} ·
-                            Taller: {gate.pdiCompletedCount} de 5 · Trámites:{" "}
-                            {gate.legalCompletedCount} de 5
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              onNavigate(
-                                currentUser.role === "finance" && !gate.financeOk
-                                  ? "finance"
-                                  : "delivery"
-                              )
-                            }
-                            className="inline-flex min-h-[36px] items-center gap-1 text-xs font-semibold text-blue-900 underline"
-                          >
-                            <span>Abrir revisión de entrega</span>
-                            <ArrowRight className="h-3.5 w-3.5" />
-                          </button>
-                        </div>
-                      );
-                    })}
+              <div className="flex items-center justify-between">
+                <h2 className="font-display text-sm font-bold text-slate-900">
+                  Vehículos con más días en patio
+                </h2>
+                <span className="text-xs text-slate-500">Máx. 5 urgentes</span>
               </div>
+              {agingVehiclesQuery.elementos.length === 0 ? (
+                <p className="rounded-xl border border-dashed border-slate-200 p-4 text-xs text-slate-500">
+                  No hay vehículos con más de 45 días en patio.
+                </p>
+              ) : (
+                <div className="space-y-2">
+                  {agingVehiclesQuery.elementos.map((item) => (
+                    <div
+                      key={item.vehicle.id}
+                      className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 text-xs"
+                    >
+                      <div className="min-w-0">
+                        <div className="truncate font-bold text-slate-900">
+                          {item.vehicle.brand} {item.vehicle.model} (
+                          {item.vehicle.stockCode})
+                        </div>
+                        <div className="text-[11px] text-slate-500">
+                          {item.vehicle.status} ·{" "}
+                          {formatUsd(item.vehicle.listPriceUsd)}
+                        </div>
+                      </div>
+                      <span
+                        className={`shrink-0 rounded-full px-2.5 py-0.5 font-mono text-[10px] font-bold ${
+                          item.agingAlert === "red"
+                            ? "bg-rose-100 text-rose-800"
+                            : "bg-amber-100 text-amber-800"
+                        }`}
+                      >
+                        {item.patioAgeDays} días
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+              <button
+                type="button"
+                onClick={() =>
+                  onNavigate("inventory", {
+                    inventoryTab: "activos",
+                    inventoryAgingOnly: true,
+                  })
+                }
+                className="inline-flex min-h-[40px] items-center gap-1.5 text-xs font-semibold text-blue-900 hover:underline"
+              >
+                <span>Ver todos ({agingVehiclesQuery.totalRegistros})</span>
+                <ArrowRight className="h-3.5 w-3.5" />
+              </button>
             </>
           )}
         </section>
       </div>
+
+      {/* Gráfica única enfocada según el cargo */}
+      <section className="rounded-2xl border border-slate-200/80 bg-white p-5">
+        <div>
+          <h2 className="font-display text-sm font-bold text-slate-900">
+            {currentUser.role === "owner"
+              ? "Ganancia real de las últimas ventas"
+              : currentUser.role === "finance"
+                ? "Estado de las cuotas por cobrar"
+                : "Avance de clientes por etapa"}
+          </h2>
+          <p className="text-xs text-slate-500">
+            {currentUser.role === "owner"
+              ? "Muestra las 8 ventas más recientes descontando compra, taller, trámites y comisiones."
+              : currentUser.role === "finance"
+                ? "Resumen visual de cuotas al día, por vencer y vencidas."
+                : "Cantidad de clientes en cada etapa."}
+          </p>
+        </div>
+
+        <div className="mt-4 h-60 w-full">
+          {isClient ? (
+            <ResponsiveContainer width="100%" height="100%">
+              {currentUser.role === "owner" ? (
+                <BarChart data={profitChartData}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+                  <XAxis dataKey="name" tick={{ fontSize: 11 }} />
+                  <YAxis tick={{ fontSize: 11 }} />
+                  <Tooltip
+                    formatter={(value) => formatUsd(Number(value ?? 0))}
+                  />
+                  <Bar dataKey="ganancia" radius={[6, 6, 0, 0]} fill="#0f172a">
+                    {profitChartData.map((_, i) => (
+                      <Cell
+                        key={i}
+                        fill={i % 2 === 0 ? "#0f172a" : "#1e40af"}
+                      />
+                    ))}
+                  </Bar>
+                </BarChart>
+              ) : currentUser.role === "finance" ? (
+                <BarChart data={collectionChartData}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+                  <XAxis dataKey="status" tick={{ fontSize: 11 }} />
+                  <YAxis allowDecimals={false} tick={{ fontSize: 11 }} />
+                  <Tooltip />
+                  <Bar dataKey="cantidad" radius={[6, 6, 0, 0]}>
+                    {collectionChartData.map((item) => (
+                      <Cell
+                        key={item.status}
+                        fill={
+                          item.status === "Vencida"
+                            ? "#dc2626"
+                            : item.status === "Por vencer"
+                              ? "#d97706"
+                              : item.status === "Pagada"
+                                ? "#16a34a"
+                                : "#1e40af"
+                        }
+                      />
+                    ))}
+                  </Bar>
+                </BarChart>
+              ) : (
+                <BarChart data={funnelChartData}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+                  <XAxis dataKey="stage" tick={{ fontSize: 10 }} />
+                  <YAxis allowDecimals={false} tick={{ fontSize: 11 }} />
+                  <Tooltip />
+                  <Bar dataKey="total" fill="#1e3a8a" radius={[6, 6, 0, 0]} />
+                </BarChart>
+              )}
+            </ResponsiveContainer>
+          ) : (
+            <div className="h-full w-full rounded-xl bg-slate-50 flex items-center justify-center text-xs text-slate-400">
+              Cargando resumen visual...
+            </div>
+          )}
+        </div>
+      </section>
     </div>
   );
 }

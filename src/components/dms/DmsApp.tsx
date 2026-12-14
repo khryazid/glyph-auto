@@ -28,6 +28,20 @@ import { FinanceView } from "./FinanceView";
 import { InventoryView } from "./InventoryView";
 import { QuoterView } from "./QuoterView";
 
+export interface ModulePreset {
+  crmView?: "lista" | "tablero";
+  crmQuick?: "hoy" | "sin_respuesta" | "todos";
+  inventoryTab?: "activos" | "entregados";
+  inventoryAgingOnly?: boolean;
+  financeTab?:
+    | "installments"
+    | "paid_installments"
+    | "payments"
+    | "commissions"
+    | "policy";
+  deliveryTab?: "activa" | "entregados";
+}
+
 interface ToastState {
   id: number;
   message: string;
@@ -43,6 +57,9 @@ export function DmsApp() {
 
   const [role, setRole] = useState<UserRole>("owner");
   const [selectedModule, setSelectedModule] = useState<DmsModule>("dashboard");
+  const [modulePreset, setModulePreset] = useState<ModulePreset | null>(null);
+  const [presetVersion, setPresetVersion] = useState(0);
+
   const [preselectedVehicleId, setPreselectedVehicleId] = useState<
     string | null
   >(null);
@@ -141,10 +158,16 @@ export function DmsApp() {
     notify(`Ahora ves el sistema como: ${ROLE_PROFILES[nextRole].title}.`);
   };
 
-  const handleModuleChange = (mod: DmsModule) => {
+  const handleModuleChange = (mod: DmsModule, preset?: ModulePreset) => {
     if (mod !== "quoter") {
       setPreselectedVehicleId(null);
       setPreselectedLeadId(null);
+    }
+    if (preset) {
+      setModulePreset(preset);
+      setPresetVersion((v) => v + 1);
+    } else {
+      setModulePreset(null);
     }
     setSelectedModule(mod);
   };
@@ -152,6 +175,7 @@ export function DmsApp() {
   const handleGoToQuoterFromInventory = (vehicleId: string) => {
     setPreselectedVehicleId(vehicleId);
     setPreselectedLeadId(null);
+    setModulePreset(null);
     setSelectedModule("quoter");
   };
 
@@ -161,6 +185,7 @@ export function DmsApp() {
   ) => {
     setPreselectedVehicleId(vehicleId);
     setPreselectedLeadId(leadId);
+    setModulePreset(null);
     setSelectedModule("quoter");
   };
 
@@ -184,6 +209,8 @@ export function DmsApp() {
     resetDmsDemoService();
     setPreselectedVehicleId(null);
     setPreselectedLeadId(null);
+    setModulePreset(null);
+    setPresetVersion((v) => v + 1);
     setConfirmResetOpen(false);
     notify("Se restauraron los datos de ejemplo.");
   };
@@ -198,7 +225,7 @@ export function DmsApp() {
         currentUser={currentUser}
         onRoleChange={handleRoleChange}
         activeModule={activeModule}
-        onModuleChange={handleModuleChange}
+        onModuleChange={(m) => handleModuleChange(m)}
         alertCount={alertCount}
         onUpdateExchangeRate={handleUpdateExchangeRate}
         onResetExampleData={() => setConfirmResetOpen(true)}
@@ -214,8 +241,10 @@ export function DmsApp() {
 
         {activeModule === "inventory" && (
           <InventoryView
+            key={`inv-${presetVersion}`}
             state={state}
             currentUser={currentUser}
+            initialPreset={modulePreset}
             onGoToQuoter={handleGoToQuoterFromInventory}
             onNotify={notify}
           />
@@ -223,8 +252,10 @@ export function DmsApp() {
 
         {activeModule === "crm" && (
           <CrmView
+            key={`crm-${presetVersion}`}
             state={state}
             currentUser={currentUser}
+            initialPreset={modulePreset}
             onGoToQuoter={handleGoToQuoterFromCrm}
             onNotify={notify}
           />
@@ -244,8 +275,10 @@ export function DmsApp() {
 
         {activeModule === "finance" && (
           <FinanceView
+            key={`fin-${presetVersion}`}
             state={state}
             currentUser={currentUser}
+            initialPreset={modulePreset}
             onNotify={notify}
             onRequestResetExampleData={() => setConfirmResetOpen(true)}
           />
@@ -253,8 +286,10 @@ export function DmsApp() {
 
         {activeModule === "delivery" && (
           <DeliveryGateView
+            key={`del-${presetVersion}`}
             state={state}
             currentUser={currentUser}
+            initialPreset={modulePreset}
             onNotify={notify}
           />
         )}
@@ -266,7 +301,7 @@ export function DmsApp() {
         open={confirmResetOpen}
         onClose={() => setConfirmResetOpen(false)}
         title="¿Restaurar los datos de ejemplo?"
-        subtitle="Volverás a la información inicial con los 12 vehículos y clientes de prueba."
+        subtitle="Volverás a la información inicial con vehículos, clientes, pagos y movimientos de ejemplo."
         maxWidthClass="md:max-w-md"
       >
         <div className="flex justify-end gap-2">

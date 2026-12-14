@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   BadgeCheck,
@@ -11,9 +11,11 @@ import {
   Percent,
   Plus,
   RotateCcw,
+  Search,
   ShieldCheck,
   X,
 } from "lucide-react";
+import { ListPaginationBar } from "@/components/ListPaginationBar";
 import { NativeDialog } from "@/components/NativeDialog";
 import {
   convertLocalToUsd,
@@ -22,6 +24,11 @@ import {
   toDecimal,
   usdToLocal,
 } from "@/lib/dms/money";
+import {
+  consultarCuotas,
+  consultarPagos,
+  type PeriodoPagos,
+} from "@/lib/dms/queries";
 import {
   canManagePricingPolicy,
   canRecordPayments,
@@ -44,27 +51,61 @@ import type {
   PricingPolicy,
   UserProfile,
 } from "@/lib/dms/types";
+import type { ModulePreset } from "./DmsApp";
 
 interface FinanceViewProps {
   state: DmsState;
   currentUser: UserProfile;
+  initialPreset?: ModulePreset | null;
   onNotify: (msg: string, isErr?: boolean) => void;
   onRequestResetExampleData: () => void;
 }
 
-type FinanceTab = "installments" | "payments" | "commissions" | "policy";
+type FinanceTab =
+  | "installments"
+  | "paid_installments"
+  | "payments"
+  | "commissions"
+  | "policy";
+
+const CUOTAS_PAGE_LIMIT = 20;
+const PAGOS_PAGE_LIMIT = 25;
 
 export function FinanceView({
   state,
   currentUser,
+  initialPreset,
   onNotify,
   onRequestResetExampleData,
 }: FinanceViewProps) {
-  const [activeTab, setActiveTab] = useState<FinanceTab>("installments");
-  const [installmentFilter, setInstallmentFilter] = useState<
-    "all" | InstallmentStatus
-  >("all");
+  const [activeTab, setActiveTab] = useState<FinanceTab>(
+    initialPreset?.financeTab ?? "installments"
+  );
 
+  // Filtros y paginación de cuotas por cobrar
+  const [installmentFilter, setInstallmentFilter] = useState<
+    "all" | "Vencida" | "Por vencer" | "Al día"
+  >("all");
+  const [cuotasSearch, setCuotasSearch] = useState("");
+  const [cuotasPage, setCuotasPage] = useState(1);
+  const [cuotasMobileBatches, setCuotasMobileBatches] = useState(1);
+
+  // Paginación de cuotas pagadas
+  const [paidSearch, setPaidSearch] = useState("");
+  const [paidPage, setPaidPage] = useState(1);
+  const [paidMobileBatches, setPaidMobileBatches] = useState(1);
+
+  // Filtros y paginación de pagos registrados (25 por página)
+  const [payPeriod, setPayPeriod] = useState<PeriodoPagos>("todos");
+  const [payDesde, setPayDesde] = useState("2026-12-01");
+  const [payHasta, setPayHasta] = useState("2026-12-31");
+  const [paySearch, setPaySearch] = useState("");
+  const [payPage, setPayPage] = useState(1);
+  const [payMobileBatches, setPayMobileBatches] = useState(1);
+
+  const sectionTopRef = useRef<HTMLDivElement>(null);
+
+  // Modal registrar pago
   const [payOpen, setPayOpen] = useState(false);
   const [payOperationId, setPayOperationId] = useState<string>(
     state.operations[0]?.id ?? ""
@@ -146,22 +187,95 @@ export function FinanceView({
     state.payments,
   ]);
 
-  const filteredInstallments = useMemo(() => {
-    const sorted = [...state.installments].sort((a, b) => {
-      const rank: Record<InstallmentStatus, number> = {
-        Vencida: 0,
-        "Por vencer": 1,
-        "Al día": 2,
-        Pagada: 3,
-      };
-      if (rank[a.status] !== rank[b.status]) {
-        return rank[a.status] - rank[b.status];
-      }
-      return a.dueDate.localeCompare(b.dueDate);
-    });
-    if (installmentFilter === "all") return sorted;
-    return sorted.filter((i) => i.status === installmentFilter);
-  }, [installmentFilter, state.installments]);
+  const activeInstallmentsCount = useMemo(
+    () => state.installments.filter((i) => i.status !== "Pagada").length,
+    [state.installments]
+  );
+  const paidInstallmentsCount = useMemo(
+    () => state.installments.filter((i) => i.status === "Pagada").length,
+    [state.installments]
+  );
+
+  // Consultas paginadas
+  const cuotasDesktop = useMemo(
+    () =>
+      consultarCuotas(state, {
+        busqueda: cuotasSearch,
+        filtros: {
+          pestana: "activas",
+          estado: installmentFilter,
+        },
+        pagina: cuotasPage,
+        limitePorPagina: CUOTAS_PAGE_LIMIT,
+      }),
+    [state, cuotasSearch, installmentFilter, cuotasPage]
+  );
+
+  const cuotasMobile = useMemo(
+    () =>
+      consultarCuotas(state, {
+        busqueda: cuotasSearch,
+        filtros: {
+          pestana: "activas",
+          estado: installmentFilter,
+        },
+        pagina: 1,
+        limitePorPagina: CUOTAS_PAGE_LIMIT * cuotasMobileBatches,
+      }),
+    [state, cuotasSearch, installmentFilter, cuotasMobileBatches]
+  );
+
+  const paidDesktop = useMemo(
+    () =>
+      consultarCuotas(state, {
+        busqueda: paidSearch,
+        filtros: { pestana: "pagadas" },
+        pagina: paidPage,
+        limitePorPagina: CUOTAS_PAGE_LIMIT,
+      }),
+    [state, paidSearch, paidPage]
+  );
+
+  const paidMobile = useMemo(
+    () =>
+      consultarCuotas(state, {
+        busqueda: paidSearch,
+        filtros: { pestana: "pagadas" },
+        pagina: 1,
+        limitePorPagina: CUOTAS_PAGE_LIMIT * paidMobileBatches,
+      }),
+    [state, paidSearch, paidMobileBatches]
+  );
+
+  const pagosDesktop = useMemo(
+    () =>
+      consultarPagos(state, {
+        busqueda: paySearch,
+        filtros: {
+          periodo: payPeriod,
+          desde: payDesde,
+          hasta: payHasta,
+        },
+        pagina: payPage,
+        limitePorPagina: PAGOS_PAGE_LIMIT,
+      }),
+    [state, paySearch, payPeriod, payDesde, payHasta, payPage]
+  );
+
+  const pagosMobile = useMemo(
+    () =>
+      consultarPagos(state, {
+        busqueda: paySearch,
+        filtros: {
+          periodo: payPeriod,
+          desde: payDesde,
+          hasta: payHasta,
+        },
+        pagina: 1,
+        limitePorPagina: PAGOS_PAGE_LIMIT * payMobileBatches,
+      }),
+    [state, paySearch, payPeriod, payDesde, payHasta, payMobileBatches]
+  );
 
   const previewConverted = useMemo(
     () =>
@@ -249,7 +363,9 @@ export function FinanceView({
       }
     } catch (err) {
       onNotify(
-        err instanceof Error ? err.message : "No se pudieron guardar los cambios.",
+        err instanceof Error
+          ? err.message
+          : "No se pudieron guardar los cambios.",
         true
       );
     }
@@ -425,8 +541,9 @@ export function FinanceView({
                       {formatUsd(pay.amountUsd)}{" "}
                       {pay.currency === "LOCAL" && (
                         <span className="font-normal text-slate-500">
-                          ({pay.amountOriginal} {state.policy.localCurrencyLabel}{" "}
-                          a tasa {pay.exchangeRateApplied})
+                          ({pay.amountOriginal}{" "}
+                          {state.policy.localCurrencyLabel} a tasa{" "}
+                          {pay.exchangeRateApplied})
                         </span>
                       )}
                     </p>
@@ -463,21 +580,26 @@ export function FinanceView({
         </div>
       )}
 
-      {/* Pestañas */}
+      {/* Pestañas (incluye Cuotas pagadas separadas) */}
       <div
+        ref={sectionTopRef}
         role="tablist"
         aria-label="Secciones de pagos y cobranza"
-        className="flex gap-4 overflow-x-auto no-scrollbar border-b border-slate-200"
+        className="scroll-mt-20 flex gap-4 overflow-x-auto no-scrollbar border-b border-slate-200"
       >
         {(
           [
             {
               id: "installments",
-              label: `Cuotas por cobrar (${state.installments.length})`,
+              label: `Cuotas por cobrar (${activeInstallmentsCount})`,
+            },
+            {
+              id: "paid_installments",
+              label: `Cuotas pagadas (${paidInstallmentsCount})`,
             },
             {
               id: "payments",
-              label: `Historial de pagos (${state.payments.length})`,
+              label: `Pagos registrados (${state.payments.length})`,
             },
             {
               id: "commissions",
@@ -512,41 +634,63 @@ export function FinanceView({
         })}
       </div>
 
-      {/* PESTAÑA 1: CUOTAS */}
+      {/* PESTAÑA 1: CUOTAS POR COBRAR (Vencida -> Por vencer -> Al día) */}
       {activeTab === "installments" && (
         <div className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-1.5">
-              {(
-                ["all", "Vencida", "Por vencer", "Al día", "Pagada"] as const
-              ).map((status) => (
-                <button
-                  key={status}
-                  type="button"
-                  onClick={() => setInstallmentFilter(status)}
-                  className={`min-h-[38px] rounded-xl border px-3 text-xs font-semibold transition ${
-                    installmentFilter === status
-                      ? "border-slate-900 bg-slate-900 text-white"
-                      : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
-                  }`}
-                >
-                  {status === "all" ? "Todas" : status}
-                </button>
-              ))}
+          <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+            <div className="relative flex-1 sm:max-w-xs">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+              <input
+                type="search"
+                aria-label="Buscar cuota por cliente o teléfono"
+                value={cuotasSearch}
+                onChange={(e) => {
+                  setCuotasSearch(e.target.value);
+                  setCuotasPage(1);
+                  setCuotasMobileBatches(1);
+                }}
+                placeholder="Buscar cliente o venta..."
+                className="min-h-[44px] w-full rounded-xl border border-slate-200 bg-white pl-9 pr-3 text-xs focus:border-slate-900 focus:outline-none"
+              />
             </div>
-            <span className="text-xs text-slate-500">
-              {filteredInstallments.length} cuota(s)
-            </span>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(["all", "Vencida", "Por vencer", "Al día"] as const).map(
+                (status) => (
+                  <button
+                    key={status}
+                    type="button"
+                    onClick={() => {
+                      setInstallmentFilter(status);
+                      setCuotasPage(1);
+                      setCuotasMobileBatches(1);
+                    }}
+                    className={`min-h-[38px] rounded-xl border px-3 text-xs font-semibold transition ${
+                      installmentFilter === status
+                        ? "border-slate-900 bg-slate-900 text-white"
+                        : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+                    }`}
+                  >
+                    {status === "all" ? "Todas" : status}
+                  </button>
+                )
+              )}
+            </div>
           </div>
 
-          {filteredInstallments.length === 0 ? (
+          {cuotasDesktop.totalRegistros === 0 ? (
             <div className="rounded-2xl border border-dashed border-slate-200 bg-white p-8 text-center space-y-3">
               <div className="text-sm font-semibold text-slate-800">
-                No hay cuotas con este estado
+                No hay cuotas pendientes con este filtro
               </div>
               <button
                 type="button"
-                onClick={() => setInstallmentFilter("all")}
+                onClick={() => {
+                  setInstallmentFilter("all");
+                  setCuotasSearch("");
+                  setCuotasPage(1);
+                  setCuotasMobileBatches(1);
+                }}
                 className="min-h-[44px] rounded-xl border border-slate-300 bg-white px-4 text-xs font-semibold text-slate-800"
               >
                 Ver todas las cuotas
@@ -556,7 +700,7 @@ export function FinanceView({
             <>
               {/* Móvil: Tarjetas */}
               <div className="grid grid-cols-1 gap-3 md:hidden">
-                {filteredInstallments.map((ins) => {
+                {cuotasMobile.elementos.map((ins) => {
                   const op = opById.get(ins.operationId);
                   const veh = op ? vehicleById.get(op.vehicleId) : undefined;
                   const localEq = usdToLocal(
@@ -578,7 +722,7 @@ export function FinanceView({
                           </div>
                         </div>
                         <span
-                          className={`rounded-full border px-2.5 py-0.5 text-[10px] font-semibold ${INSTALLMENT_STATUS_BADGE[ins.status]}`}
+                          className={`rounded-full border px-2.5 py-0.5 text-[10px] font-semibold ${INSTALLMENT_STATUS_BADGE[ins.status as InstallmentStatus]}`}
                         >
                           {ins.status}
                         </span>
@@ -586,9 +730,7 @@ export function FinanceView({
 
                       <div className="flex items-baseline justify-between border-t border-slate-100 pt-2">
                         <span className="text-slate-600">
-                          {veh
-                            ? `${veh.brand} ${veh.model}`
-                            : ins.operationId}
+                          {veh ? `${veh.brand} ${veh.model}` : ins.operationId}
                         </span>
                         <div className="text-right">
                           <div className="font-mono text-base font-bold text-slate-900 tabular-nums">
@@ -603,43 +745,41 @@ export function FinanceView({
                         </div>
                       </div>
 
-                      {ins.status !== "Pagada" && (
-                        <div className="flex gap-2 pt-1">
-                          {canRecord && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                openPaymentModal({
-                                  operationId: ins.operationId,
-                                  installmentId: ins.id,
-                                  concept: `Pago cuota #${ins.number}`,
-                                  amountUsd: ins.amountUsd,
-                                })
-                              }
-                              className="min-h-[44px] flex-1 rounded-xl bg-slate-900 text-xs font-semibold text-white"
-                            >
-                              Cobrar cuota
-                            </button>
-                          )}
-                          {op?.customerPhone && (
-                            <a
-                              href={buildWhatsappReminderUrl(
-                                op.customerPhone,
-                                op.customerName,
-                                `cuota #${ins.number}`,
-                                ins.amountUsd,
-                                ins.dueDate
-                              )}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="inline-flex min-h-[44px] items-center justify-center gap-1 rounded-xl border border-emerald-200 bg-emerald-50 px-3 text-xs font-semibold text-emerald-800"
-                            >
-                              <MessageCircle className="h-4 w-4" />
-                              Recordar
-                            </a>
-                          )}
-                        </div>
-                      )}
+                      <div className="flex gap-2 pt-1">
+                        {canRecord && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              openPaymentModal({
+                                operationId: ins.operationId,
+                                installmentId: ins.id,
+                                concept: `Pago cuota #${ins.number}`,
+                                amountUsd: ins.amountUsd,
+                              })
+                            }
+                            className="min-h-[44px] flex-1 rounded-xl bg-slate-900 text-xs font-semibold text-white"
+                          >
+                            Cobrar cuota
+                          </button>
+                        )}
+                        {op?.customerPhone && (
+                          <a
+                            href={buildWhatsappReminderUrl(
+                              op.customerPhone,
+                              op.customerName,
+                              `cuota #${ins.number}`,
+                              ins.amountUsd,
+                              ins.dueDate
+                            )}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex min-h-[44px] items-center justify-center gap-1 rounded-xl border border-emerald-200 bg-emerald-50 px-3 text-xs font-semibold text-emerald-800"
+                          >
+                            <MessageCircle className="h-4 w-4" />
+                            Recordar
+                          </a>
+                        )}
+                      </div>
                     </article>
                   );
                 })}
@@ -649,7 +789,7 @@ export function FinanceView({
               <div className="hidden md:block overflow-x-auto rounded-2xl border border-slate-200 bg-white">
                 <table className="w-full border-collapse text-left">
                   <caption className="sr-only">
-                    Cuotas de financiamiento por cobrar
+                    Cuotas de financiamiento por cobrar ordenadas por urgencia
                   </caption>
                   <thead className="bg-slate-50 border-b border-slate-200 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
                     <tr>
@@ -666,7 +806,7 @@ export function FinanceView({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 text-xs">
-                    {filteredInstallments.map((ins) => {
+                    {cuotasDesktop.elementos.map((ins) => {
                       const op = opById.get(ins.operationId);
                       const veh = op ? vehicleById.get(op.vehicleId) : undefined;
                       const localEq = usdToLocal(
@@ -708,14 +848,14 @@ export function FinanceView({
                           </td>
                           <td className="px-4 py-3.5">
                             <span
-                              className={`inline-flex rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${INSTALLMENT_STATUS_BADGE[ins.status]}`}
+                              className={`inline-flex rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${INSTALLMENT_STATUS_BADGE[ins.status as InstallmentStatus]}`}
                             >
                               {ins.status}
                             </span>
                           </td>
                           <td className="px-4 py-3.5 text-right">
                             <div className="inline-flex flex-wrap justify-end gap-1.5">
-                              {ins.status !== "Pagada" && canRecord && (
+                              {canRecord && (
                                 <button
                                   type="button"
                                   onClick={() =>
@@ -731,7 +871,7 @@ export function FinanceView({
                                   Cobrar
                                 </button>
                               )}
-                              {ins.status !== "Pagada" && op?.customerPhone && (
+                              {op?.customerPhone && (
                                 <a
                                   href={buildWhatsappReminderUrl(
                                     op.customerPhone,
@@ -748,11 +888,6 @@ export function FinanceView({
                                   WhatsApp
                                 </a>
                               )}
-                              {ins.status === "Pagada" && (
-                                <span className="text-[11px] text-emerald-700">
-                                  Saldada ({formatUsd(ins.paidUsd)})
-                                </span>
-                              )}
                             </div>
                           </td>
                         </tr>
@@ -761,164 +896,422 @@ export function FinanceView({
                   </tbody>
                 </table>
               </div>
+
+              <ListPaginationBar
+                paginaActual={cuotasDesktop.paginaActual}
+                totalPaginas={cuotasDesktop.totalPaginas}
+                totalRegistros={cuotasDesktop.totalRegistros}
+                limitePorPagina={CUOTAS_PAGE_LIMIT}
+                mostradosEnMovil={cuotasMobile.elementos.length}
+                etiqueta="cuotas por cobrar"
+                scrollTargetRef={sectionTopRef}
+                onCambiarPagina={setCuotasPage}
+                onMostrarMasMovil={() =>
+                  setCuotasMobileBatches((prev) => prev + 1)
+                }
+              />
             </>
           )}
         </div>
       )}
 
-      {/* PESTAÑA 2: HISTORIAL DE PAGOS */}
-      {activeTab === "payments" && (
-        <>
-          <div className="grid grid-cols-1 gap-3 md:hidden">
-            {state.payments.map((p) => {
-              const op = opById.get(p.operationId);
-              return (
-                <article
-                  key={p.id}
-                  className="min-w-0 rounded-2xl border border-slate-200 bg-white p-4 space-y-2 text-xs"
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <div className="font-bold text-slate-900">
-                        {op?.customerName ?? p.operationId}
-                      </div>
-                      <div className="text-[11px] text-slate-500">
-                        {p.concept} · {p.createdAt.slice(0, 10)}
-                      </div>
-                    </div>
-                    <span
-                      className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${PAYMENT_STATUS_BADGE[p.status]}`}
-                    >
-                      {paymentStatusLabel(p.status)}
-                    </span>
-                  </div>
-
-                  <div className="flex justify-between items-baseline border-t border-slate-100 pt-2">
-                    <span className="font-mono text-[11px] text-slate-500">
-                      {p.method} · {p.reference}
-                    </span>
-                    <span className="font-mono text-base font-bold text-slate-900 tabular-nums">
-                      {formatUsd(p.amountUsd)}
-                    </span>
-                  </div>
-
-                  {p.status === "Pendiente de Verificación" && canVerify && (
-                    <div className="flex gap-2 pt-1">
-                      <button
-                        type="button"
-                        onClick={() => handleVerifyPayment(p.id, true)}
-                        className="min-h-[44px] flex-1 rounded-xl bg-emerald-600 text-xs font-semibold text-white"
-                      >
-                        Confirmar pago
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleVerifyPayment(p.id, false)}
-                        className="min-h-[44px] rounded-xl border border-rose-200 bg-rose-50 px-3 text-xs font-semibold text-rose-700"
-                      >
-                        Rechazar
-                      </button>
-                    </div>
-                  )}
-                </article>
-              );
-            })}
+      {/* PESTAÑA 2: CUOTAS PAGADAS (SEPARADAS) */}
+      {activeTab === "paid_installments" && (
+        <div className="space-y-4">
+          <div className="relative sm:max-w-xs">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+            <input
+              type="search"
+              aria-label="Buscar cuotas pagadas"
+              value={paidSearch}
+              onChange={(e) => {
+                setPaidSearch(e.target.value);
+                setPaidPage(1);
+                setPaidMobileBatches(1);
+              }}
+              placeholder="Buscar cliente en cuotas pagadas..."
+              className="min-h-[44px] w-full rounded-xl border border-slate-200 bg-white pl-9 pr-3 text-xs focus:border-slate-900 focus:outline-none"
+            />
           </div>
 
-          <div className="hidden md:block overflow-x-auto rounded-2xl border border-slate-200 bg-white">
-            <table className="w-full border-collapse text-left">
-              <caption className="sr-only">
-                Historial de pagos recibidos con moneda y tasa guardada
-              </caption>
-              <thead className="bg-slate-50 border-b border-slate-200 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-                <tr>
-                  <th className="px-4 py-3.5">Fecha</th>
-                  <th className="px-4 py-3.5">Cliente y método</th>
-                  <th className="px-4 py-3.5">Concepto</th>
-                  <th className="px-4 py-3.5 text-right">Monto recibido</th>
-                  <th className="px-4 py-3.5 text-right">Tasa aplicada</th>
-                  <th className="px-4 py-3.5 text-right">Equivalente USD</th>
-                  <th className="px-4 py-3.5">Estado</th>
-                  <th className="px-4 py-3.5 text-right">Confirmación</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 text-xs">
-                {state.payments.map((p) => {
+          {paidDesktop.totalRegistros === 0 ? (
+            <div className="rounded-2xl border border-dashed border-slate-200 bg-white p-8 text-center text-xs text-slate-500">
+              No hay cuotas pagadas que coincidan con la búsqueda.
+            </div>
+          ) : (
+            <>
+              <div className="grid grid-cols-1 gap-3 md:hidden">
+                {paidMobile.elementos.map((ins) => {
+                  const op = opById.get(ins.operationId);
+                  return (
+                    <article
+                      key={ins.id}
+                      className="min-w-0 rounded-2xl border border-slate-200 bg-white p-4 space-y-2 text-xs"
+                    >
+                      <div className="flex justify-between items-start gap-2">
+                        <div>
+                          <div className="font-bold text-slate-900">
+                            {op?.customerName ?? ins.operationId}
+                          </div>
+                          <div className="text-[11px] text-slate-500">
+                            Cuota #{ins.number} · {ins.dueDate}
+                          </div>
+                        </div>
+                        <span
+                          className={`rounded-full border px-2.5 py-0.5 text-[10px] font-semibold ${INSTALLMENT_STATUS_BADGE.Pagada}`}
+                        >
+                          Pagada
+                        </span>
+                      </div>
+                      <div className="font-mono font-bold text-emerald-700 tabular-nums">
+                        Saldada: {formatUsd(ins.paidUsd)}
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+
+              <div className="hidden md:block overflow-x-auto rounded-2xl border border-slate-200 bg-white">
+                <table className="w-full border-collapse text-left">
+                  <caption className="sr-only">Cuotas ya saldadas</caption>
+                  <thead className="bg-slate-50 border-b border-slate-200 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                    <tr>
+                      <th className="px-4 py-3.5">Cliente</th>
+                      <th className="px-4 py-3.5">Vehículo</th>
+                      <th className="px-4 py-3.5">Cuota</th>
+                      <th className="px-4 py-3.5">Fecha</th>
+                      <th className="px-4 py-3.5 text-right">Monto saldado</th>
+                      <th className="px-4 py-3.5">Estado</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 text-xs">
+                    {paidDesktop.elementos.map((ins) => {
+                      const op = opById.get(ins.operationId);
+                      const veh = op ? vehicleById.get(op.vehicleId) : undefined;
+                      return (
+                        <tr key={ins.id} className="hover:bg-slate-50/70">
+                          <td className="px-4 py-3.5 font-semibold text-slate-900">
+                            {op?.customerName ?? ins.operationId}
+                          </td>
+                          <td className="px-4 py-3.5 text-slate-700">
+                            {veh
+                              ? `${veh.brand} ${veh.model} (${veh.stockCode})`
+                              : "—"}
+                          </td>
+                          <td className="px-4 py-3.5 font-mono">
+                            Cuota #{ins.number}
+                          </td>
+                          <td className="px-4 py-3.5 font-mono text-slate-600">
+                            {ins.dueDate}
+                          </td>
+                          <td className="px-4 py-3.5 text-right font-mono font-bold text-emerald-700 tabular-nums">
+                            {formatUsd(ins.paidUsd)}
+                          </td>
+                          <td className="px-4 py-3.5">
+                            <span
+                              className={`inline-flex rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${INSTALLMENT_STATUS_BADGE.Pagada}`}
+                            >
+                              Pagada
+                            </span>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+
+              <ListPaginationBar
+                paginaActual={paidDesktop.paginaActual}
+                totalPaginas={paidDesktop.totalPaginas}
+                totalRegistros={paidDesktop.totalRegistros}
+                limitePorPagina={CUOTAS_PAGE_LIMIT}
+                mostradosEnMovil={paidMobile.elementos.length}
+                etiqueta="cuotas pagadas"
+                scrollTargetRef={sectionTopRef}
+                onCambiarPagina={setPaidPage}
+                onMostrarMasMovil={() =>
+                  setPaidMobileBatches((prev) => prev + 1)
+                }
+              />
+            </>
+          )}
+        </div>
+      )}
+
+      {/* PESTAÑA 3: PAGOS REGISTRADOS (Filtro de periodo + 25 por página) */}
+      {activeTab === "payments" && (
+        <div className="space-y-4">
+          <div className="rounded-2xl border border-slate-200/80 bg-white p-4 space-y-3">
+            <div className="flex flex-col gap-2.5 lg:flex-row lg:items-center lg:justify-between">
+              <div className="relative flex-1 lg:max-w-xs">
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                <input
+                  type="search"
+                  aria-label="Buscar pago por cliente, referencia o método"
+                  value={paySearch}
+                  onChange={(e) => {
+                    setPaySearch(e.target.value);
+                    setPayPage(1);
+                    setPayMobileBatches(1);
+                  }}
+                  placeholder="Buscar cliente, referencia o concepto..."
+                  className="min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 pl-9 pr-3 text-xs focus:border-slate-900 focus:bg-white focus:outline-none"
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                {(
+                  [
+                    { id: "hoy", label: "Hoy" },
+                    { id: "semana", label: "Esta semana" },
+                    { id: "mes", label: "Este mes" },
+                    { id: "personalizado", label: "Rango personalizado" },
+                    { id: "todos", label: "Todos" },
+                  ] as const
+                ).map((pill) => (
+                  <button
+                    key={pill.id}
+                    type="button"
+                    onClick={() => {
+                      setPayPeriod(pill.id);
+                      setPayPage(1);
+                      setPayMobileBatches(1);
+                    }}
+                    className={`min-h-[38px] rounded-xl px-3 text-xs font-semibold transition-colors ${
+                      payPeriod === pill.id
+                        ? "bg-slate-900 text-white"
+                        : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                    }`}
+                  >
+                    {pill.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {payPeriod === "personalizado" && (
+              <div className="flex flex-wrap items-center gap-3 border-t border-slate-100 pt-3 text-xs">
+                <label className="flex items-center gap-2">
+                  <span className="font-semibold text-slate-600">Desde:</span>
+                  <input
+                    type="date"
+                    value={payDesde}
+                    onChange={(e) => {
+                      setPayDesde(e.target.value);
+                      setPayPage(1);
+                    }}
+                    className="min-h-[40px] rounded-xl border border-slate-300 bg-white px-2.5 font-mono text-xs"
+                  />
+                </label>
+                <label className="flex items-center gap-2">
+                  <span className="font-semibold text-slate-600">Hasta:</span>
+                  <input
+                    type="date"
+                    value={payHasta}
+                    onChange={(e) => {
+                      setPayHasta(e.target.value);
+                      setPayPage(1);
+                    }}
+                    className="min-h-[40px] rounded-xl border border-slate-300 bg-white px-2.5 font-mono text-xs"
+                  />
+                </label>
+              </div>
+            )}
+          </div>
+
+          {pagosDesktop.totalRegistros === 0 ? (
+            <div className="rounded-2xl border border-dashed border-slate-200 bg-white p-8 text-center space-y-3">
+              <div className="text-sm font-semibold text-slate-800">
+                No hay pagos registrados en este periodo
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setPayPeriod("todos");
+                  setPaySearch("");
+                  setPayPage(1);
+                  setPayMobileBatches(1);
+                }}
+                className="min-h-[44px] rounded-xl border border-slate-300 bg-white px-4 text-xs font-semibold text-slate-800"
+              >
+                Ver todos los pagos
+              </button>
+            </div>
+          ) : (
+            <>
+              <div className="grid grid-cols-1 gap-3 md:hidden">
+                {pagosMobile.elementos.map((p) => {
                   const op = opById.get(p.operationId);
                   return (
-                    <tr key={p.id} className="hover:bg-slate-50/70">
-                      <td className="px-4 py-3.5 font-mono text-[11px] text-slate-600">
-                        {p.createdAt.slice(0, 10)}
-                      </td>
-                      <td className="px-4 py-3.5">
-                        <div className="font-semibold text-slate-900">
-                          {op?.customerName ?? p.operationId}
+                    <article
+                      key={p.id}
+                      className="min-w-0 rounded-2xl border border-slate-200 bg-white p-4 space-y-2 text-xs"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <div className="font-bold text-slate-900">
+                            {op?.customerName ?? p.operationId}
+                          </div>
+                          <div className="text-[11px] text-slate-500">
+                            {p.concept} · {p.createdAt.slice(0, 10)}
+                          </div>
                         </div>
-                        <div className="font-mono text-[11px] text-slate-500">
-                          {p.method} · {p.reference}
-                        </div>
-                      </td>
-                      <td className="px-4 py-3.5 text-slate-700">{p.concept}</td>
-                      <td className="px-4 py-3.5 text-right font-mono tabular-nums">
-                        {p.currency === "LOCAL"
-                          ? formatLocal(
-                              p.amountOriginal,
-                              state.policy.localCurrencyLabel
-                            )
-                          : formatUsd(p.amountOriginal)}
-                      </td>
-                      <td className="px-4 py-3.5 text-right font-mono text-slate-500 tabular-nums">
-                        {p.currency === "LOCAL"
-                          ? `${p.exchangeRateApplied} ${state.policy.localCurrencyLabel}/$`
-                          : "Dólares directos"}
-                      </td>
-                      <td className="px-4 py-3.5 text-right font-mono font-bold text-slate-900 tabular-nums">
-                        {formatUsd(p.amountUsd)}
-                      </td>
-                      <td className="px-4 py-3.5">
                         <span
-                          className={`inline-flex rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${PAYMENT_STATUS_BADGE[p.status]}`}
+                          className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${PAYMENT_STATUS_BADGE[p.status]}`}
                         >
                           {paymentStatusLabel(p.status)}
                         </span>
-                      </td>
-                      <td className="px-4 py-3.5 text-right">
-                        {p.status === "Pendiente de Verificación" &&
-                        canVerify ? (
-                          <div className="inline-flex gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => handleVerifyPayment(p.id, true)}
-                              className="min-h-[36px] rounded-lg bg-emerald-600 px-2.5 text-[11px] font-semibold text-white hover:bg-emerald-700"
-                            >
-                              Confirmar
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleVerifyPayment(p.id, false)}
-                              className="min-h-[36px] rounded-lg border border-rose-200 px-2.5 text-[11px] font-semibold text-rose-700 hover:bg-rose-50"
-                            >
-                              Rechazar
-                            </button>
-                          </div>
-                        ) : (
-                          <span className="text-[11px] text-slate-500">
-                            {p.verifiedByName
-                              ? `Por ${p.verifiedByName}`
-                              : `Anotó ${p.recordedByName}`}
-                          </span>
-                        )}
-                      </td>
-                    </tr>
+                      </div>
+
+                      <div className="flex justify-between items-baseline border-t border-slate-100 pt-2">
+                        <span className="font-mono text-[11px] text-slate-500">
+                          {p.method} · {p.reference}
+                        </span>
+                        <span className="font-mono text-base font-bold text-slate-900 tabular-nums">
+                          {formatUsd(p.amountUsd)}
+                        </span>
+                      </div>
+
+                      {p.status === "Pendiente de Verificación" && canVerify && (
+                        <div className="flex gap-2 pt-1">
+                          <button
+                            type="button"
+                            onClick={() => handleVerifyPayment(p.id, true)}
+                            className="min-h-[44px] flex-1 rounded-xl bg-emerald-600 text-xs font-semibold text-white"
+                          >
+                            Confirmar pago
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleVerifyPayment(p.id, false)}
+                            className="min-h-[44px] rounded-xl border border-rose-200 bg-rose-50 px-3 text-xs font-semibold text-rose-700"
+                          >
+                            Rechazar
+                          </button>
+                        </div>
+                      )}
+                    </article>
                   );
                 })}
-              </tbody>
-            </table>
-          </div>
-        </>
+              </div>
+
+              <div className="hidden md:block overflow-x-auto rounded-2xl border border-slate-200 bg-white">
+                <table className="w-full border-collapse text-left">
+                  <caption className="sr-only">
+                    Pagos registrados con moneda y tasa aplicada
+                  </caption>
+                  <thead className="bg-slate-50 border-b border-slate-200 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                    <tr>
+                      <th className="px-4 py-3.5">Fecha</th>
+                      <th className="px-4 py-3.5">Cliente y método</th>
+                      <th className="px-4 py-3.5">Concepto</th>
+                      <th className="px-4 py-3.5 text-right">Monto recibido</th>
+                      <th className="px-4 py-3.5 text-right">Tasa aplicada</th>
+                      <th className="px-4 py-3.5 text-right">
+                        Equivalente USD
+                      </th>
+                      <th className="px-4 py-3.5">Estado</th>
+                      <th className="px-4 py-3.5 text-right">Confirmación</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 text-xs">
+                    {pagosDesktop.elementos.map((p) => {
+                      const op = opById.get(p.operationId);
+                      return (
+                        <tr key={p.id} className="hover:bg-slate-50/70">
+                          <td className="px-4 py-3.5 font-mono text-[11px] text-slate-600">
+                            {p.createdAt.slice(0, 10)}
+                          </td>
+                          <td className="px-4 py-3.5">
+                            <div className="font-semibold text-slate-900">
+                              {op?.customerName ?? p.operationId}
+                            </div>
+                            <div className="font-mono text-[11px] text-slate-500">
+                              {p.method} · {p.reference}
+                            </div>
+                          </td>
+                          <td className="px-4 py-3.5 text-slate-700">
+                            {p.concept}
+                          </td>
+                          <td className="px-4 py-3.5 text-right font-mono tabular-nums">
+                            {p.currency === "LOCAL"
+                              ? formatLocal(
+                                  p.amountOriginal,
+                                  state.policy.localCurrencyLabel
+                                )
+                              : formatUsd(p.amountOriginal)}
+                          </td>
+                          <td className="px-4 py-3.5 text-right font-mono text-slate-500 tabular-nums">
+                            {p.currency === "LOCAL"
+                              ? `${p.exchangeRateApplied} ${state.policy.localCurrencyLabel}/$`
+                              : "Dólares directos"}
+                          </td>
+                          <td className="px-4 py-3.5 text-right font-mono font-bold text-slate-900 tabular-nums">
+                            {formatUsd(p.amountUsd)}
+                          </td>
+                          <td className="px-4 py-3.5">
+                            <span
+                              className={`inline-flex rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${PAYMENT_STATUS_BADGE[p.status]}`}
+                            >
+                              {paymentStatusLabel(p.status)}
+                            </span>
+                          </td>
+                          <td className="px-4 py-3.5 text-right">
+                            {p.status === "Pendiente de Verificación" &&
+                            canVerify ? (
+                              <div className="inline-flex gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => handleVerifyPayment(p.id, true)}
+                                  className="min-h-[36px] rounded-lg bg-emerald-600 px-2.5 text-[11px] font-semibold text-white hover:bg-emerald-700"
+                                >
+                                  Confirmar
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleVerifyPayment(p.id, false)
+                                  }
+                                  className="min-h-[36px] rounded-lg border border-rose-200 px-2.5 text-[11px] font-semibold text-rose-700 hover:bg-rose-50"
+                                >
+                                  Rechazar
+                                </button>
+                              </div>
+                            ) : (
+                              <span className="text-[11px] text-slate-500">
+                                {p.verifiedByName
+                                  ? `Por ${p.verifiedByName}`
+                                  : `Anotó ${p.recordedByName}`}
+                              </span>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+
+              <ListPaginationBar
+                paginaActual={pagosDesktop.paginaActual}
+                totalPaginas={pagosDesktop.totalPaginas}
+                totalRegistros={pagosDesktop.totalRegistros}
+                limitePorPagina={PAGOS_PAGE_LIMIT}
+                mostradosEnMovil={pagosMobile.elementos.length}
+                etiqueta="pagos"
+                scrollTargetRef={sectionTopRef}
+                onCambiarPagina={setPayPage}
+                onMostrarMasMovil={() =>
+                  setPayMobileBatches((prev) => prev + 1)
+                }
+              />
+            </>
+          )}
+        </div>
       )}
 
-      {/* PESTAÑA 3: COMISIONES */}
+      {/* PESTAÑA 4: COMISIONES */}
       {activeTab === "commissions" && (
         <div className="space-y-3">
           <div className="rounded-xl border border-slate-200 bg-white px-4 py-3 text-xs text-slate-600">
@@ -1023,7 +1416,7 @@ export function FinanceView({
         </div>
       )}
 
-      {/* PESTAÑA 4: CONFIGURACIÓN Y POLÍTICAS */}
+      {/* PESTAÑA 5: CONFIGURACIÓN Y POLÍTICAS */}
       {activeTab === "policy" && (
         <div className="space-y-4">
           <form
@@ -1259,15 +1652,14 @@ export function FinanceView({
             )}
           </form>
 
-          {/* Opción discreta para reiniciar los datos de ejemplo */}
           <div className="flex flex-col gap-3 rounded-2xl border border-slate-200/80 bg-white p-4 sm:flex-row sm:items-center sm:justify-between">
             <div>
               <div className="text-xs font-bold text-slate-900">
-                Datos de prueba del concesionario
+                Datos de ejemplo del concesionario
               </div>
               <p className="text-xs text-slate-500">
-                Si quieres volver a empezar una demostración desde cero, puedes
-                restaurar los ejemplos iniciales.
+                Si quieres volver a empezar desde cero, puedes restaurar la
+                información de ejemplo inicial.
               </p>
             </div>
             <button
@@ -1291,7 +1683,9 @@ export function FinanceView({
       >
         <form onSubmit={handleSubmitPayment} className="space-y-4">
           <label className="block space-y-1 text-xs">
-            <span className="font-semibold text-slate-700">Venta y cliente</span>
+            <span className="font-semibold text-slate-700">
+              Venta y cliente
+            </span>
             <select
               required
               value={payOperationId}
@@ -1352,13 +1746,15 @@ export function FinanceView({
             <strong className="font-mono">
               {formatUsd(previewConverted.amountUsd)}
             </strong>{" "}
-            (tasa: <span className="font-mono">{previewConverted.rateApplied}</span>
-            )
+            (tasa:{" "}
+            <span className="font-mono">{previewConverted.rateApplied}</span>)
           </div>
 
           <div className="grid gap-3 sm:grid-cols-2">
             <label className="space-y-1 text-xs">
-              <span className="font-semibold text-slate-700">Forma de pago</span>
+              <span className="font-semibold text-slate-700">
+                Forma de pago
+              </span>
               <select
                 value={payMethod}
                 onChange={(e) => setPayMethod(e.target.value)}
@@ -1406,9 +1802,7 @@ export function FinanceView({
                 onChange={(e) => setPayAutoVerify(e.target.checked)}
                 className="h-5 w-5 rounded border-slate-300 accent-slate-900"
               />
-              <span>
-                Confirmar ingreso en banco inmediatamente
-              </span>
+              <span>Confirmar ingreso en banco inmediatamente</span>
             </label>
           )}
 
