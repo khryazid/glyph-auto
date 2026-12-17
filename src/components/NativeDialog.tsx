@@ -9,6 +9,7 @@ interface NativeDialogProps {
   title: string;
   subtitle?: string;
   maxWidthClass?: string;
+  printable?: boolean;
   children: React.ReactNode;
 }
 
@@ -18,6 +19,7 @@ export function NativeDialog({
   title,
   subtitle,
   maxWidthClass = "md:max-w-2xl",
+  printable = false,
   children,
 }: NativeDialogProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
@@ -73,9 +75,9 @@ export function NativeDialog({
           onClose();
         }
       }}
-      className={`auto-dialog m-0 mt-auto md:m-auto w-full md:w-[calc(100vw-2rem)] ${maxWidthClass} max-h-[92dvh] md:max-h-[88dvh] overflow-y-auto rounded-t-3xl md:rounded-2xl border border-slate-200 bg-white p-0 text-slate-900 shadow-xl`}
+      className={`auto-dialog ${printable ? "printable-dialog" : ""} m-0 mt-auto md:m-auto w-full md:w-[calc(100vw-2rem)] ${maxWidthClass} max-h-[92dvh] md:max-h-[88dvh] overflow-y-auto rounded-t-3xl md:rounded-2xl border border-slate-200 bg-white p-0 text-slate-900 shadow-xl`}
     >
-      <div className="sticky top-0 z-10 flex items-start justify-between gap-4 border-b border-slate-200 bg-white/95 px-5 py-4 backdrop-blur">
+      <div className="sticky top-0 z-10 flex items-start justify-between gap-4 border-b border-slate-200 bg-white/95 px-5 py-4 backdrop-blur print:static print:px-0">
         <div>
           <h2
             id={titleId}
@@ -91,12 +93,12 @@ export function NativeDialog({
           type="button"
           onClick={onClose}
           aria-label="Cerrar ventana"
-          className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100 hover:text-slate-900 transition-colors"
+          className="no-print inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100 hover:text-slate-900 transition-colors"
         >
           <X className="h-4 w-4" />
         </button>
       </div>
-      <div className="p-5">{children}</div>
+      <div className="p-5 print:px-0">{children}</div>
     </dialog>
   );
 }

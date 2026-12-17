@@ -3,13 +3,17 @@
 import { useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
+  Building2,
+  CarFront,
   CheckCircle2,
   ChevronDown,
   Copy,
   Lock,
+  Plus,
   Printer,
   ShieldAlert,
   Timer,
+  Unlock,
 } from "lucide-react";
 import Decimal from "decimal.js";
 import {
@@ -20,12 +24,20 @@ import {
   toDecimal,
   usdToLocal,
 } from "@/lib/dms/money";
+import { canReleaseReservation } from "@/lib/dms/rbac";
 import {
   closeSaleOperationService,
+  releaseReservationService,
   requestDiscountApprovalService,
   reserveVehicleService,
 } from "@/lib/dms/service";
-import type { DmsModule, DmsState, UserProfile } from "@/lib/dms/types";
+import type {
+  DmsModule,
+  DmsState,
+  PaymentMode,
+  SaleExtraItem,
+  UserProfile,
+} from "@/lib/dms/types";
 
 interface QuoterViewProps {
   state: DmsState;
@@ -35,6 +47,14 @@ interface QuoterViewProps {
   onNavigate: (mod: DmsModule) => void;
   onNotify: (msg: string, isErr?: boolean) => void;
 }
+
+const PRESET_EXTRAS = [
+  { id: "ext-tint", label: "Papel ahumado", defaultUsd: "180" },
+  { id: "ext-gps", label: "Rastreador GPS", defaultUsd: "250" },
+  { id: "ext-ins", label: "Póliza de seguro", defaultUsd: "650" },
+];
+
+const QUICK_BANKS = ["Banesco", "Banco Provincial", "Mercantil", "Bancamiga"];
 
 export function QuoterView({
   state,
@@ -76,19 +96,48 @@ export function QuoterView({
   const [customerName, setCustomerName] = useState("");
   const [customerDoc, setCustomerDoc] = useState("");
   const [customerPhone, setCustomerPhone] = useState("");
-  const [paymentMode, setPaymentMode] = useState<"Contado" | "Financiado">(
-    "Financiado"
-  );
+  const [paymentMode, setPaymentMode] =
+    useState<PaymentMode>("Crédito directo");
+  const [bankEntityName, setBankEntityName] = useState("Banesco");
   const [discountPct, setDiscountPct] = useState("0");
   const [downPaymentOverride, setDownPaymentOverride] = useState<string | null>(
     null
   );
   const [months, setMonths] = useState<number>(state.policy.defaultMonths);
+
+  // Adicionales opcionales
+  const [extrasOpen, setExtrasOpen] = useState(false);
+  const [enabledExtras, setEnabledExtras] = useState<Record<string, boolean>>(
+    {}
+  );
+  const [extraAmounts, setExtraAmounts] = useState<Record<string, string>>({
+    "ext-tint": "180",
+    "ext-gps": "250",
+    "ext-ins": "650",
+  });
+  const [customExtraLabel, setCustomExtraLabel] = useState("");
+  const [customExtraAmount, setCustomExtraAmount] = useState("");
+
+  // Carro en parte de pago (Retoma)
+  const [tradeInOpen, setTradeInOpen] = useState(false);
+  const [tradeInEnabled, setTradeInEnabled] = useState(false);
+  const [tiBrand, setTiBrand] = useState("");
+  const [tiModel, setTiModel] = useState("");
+  const [tiYear, setTiYear] = useState("2021");
+  const [tiVin, setTiVin] = useState("");
+  const [tiPlate, setTiPlate] = useState("");
+  const [tiKm, setTiKm] = useState("45000");
+  const [tiValueUsd, setTiValueUsd] = useState("");
+
   const [paymentCurrency, setPaymentCurrency] = useState<"USD" | "LOCAL">(
     "USD"
   );
   const [paymentMethod, setPaymentMethod] = useState("Transferencia USD");
   const [paymentRef, setPaymentRef] = useState("");
+  const [paidTodayOverride, setPaidTodayOverride] = useState<string | null>(
+    null
+  );
+
   const [discountReason, setDiscountReason] = useState("");
   const [copiedWa, setCopiedWa] = useState(false);
   const [buyerOpen, setBuyerOpen] = useState(Boolean(preselectedLeadId));
@@ -108,29 +157,72 @@ export function QuoterView({
   );
 
   const isAlreadyReserved = selectedVehicle?.status === "Reservado";
+  const canReleaseCurrent = Boolean(
+    selectedVehicle &&
+      isAlreadyReserved &&
+      canReleaseReservation(
+        currentUser.role,
+        selectedVehicle,
+        currentUser.advisorId
+      )
+  );
+
+  const activeExtrasList: SaleExtraItem[] = useMemo(() => {
+    const items: SaleExtraItem[] = [];
+    for (const preset of PRESET_EXTRAS) {
+      if (enabledExtras[preset.id]) {
+        const amt = toDecimal(extraAmounts[preset.id] ?? preset.defaultUsd);
+        if (amt.gt(0)) {
+          items.push({
+            id: preset.id,
+            label: preset.label,
+            amountUsd: round2(amt),
+          });
+        }
+      }
+    }
+    if (customExtraLabel.trim() && toDecimal(customExtraAmount).gt(0)) {
+      items.push({
+        id: "ext-custom",
+        label: customExtraLabel.trim(),
+        amountUsd: round2(customExtraAmount),
+      });
+    }
+    return items;
+  }, [enabledExtras, extraAmounts, customExtraLabel, customExtraAmount]);
 
   const calc = useMemo(() => {
     if (!selectedVehicle) {
       return {
         basePrice: "0.00",
         discountUsd: "0.00",
+        extrasTotalUsd: "0.00",
         adminFeeUsd: "0.00",
         finalPriceUsd: "0.00",
+        tradeInUsd: "0.00",
         minDownUsd: "0.00",
         maxDownUsd: "0.00",
         downUsd: "0.00",
         downPct: "0",
+        clientCashDueTodayUsd: "0.00",
         financedUsd: "0.00",
         monthlyQuotaUsd: "0.00",
         downBelowMin: false,
+        tradeInExceedsDown: false,
+        tradeInExceedsTotal: false,
       };
     }
 
     const base = toDecimal(selectedVehicle.listPriceUsd);
     const dPct = Decimal.max(0, toDecimal(discountPct));
     const discUsd = base.times(dPct).div(100);
+    const extrasTotal = activeExtrasList.reduce(
+      (acc, ex) => acc.plus(toDecimal(ex.amountUsd)),
+      new Decimal(0)
+    );
     const adminFee = toDecimal(state.policy.adminFeeUsd);
-    const finalPrice = base.minus(discUsd).plus(adminFee);
+    const finalPrice = base.minus(discUsd).plus(extrasTotal).plus(adminFee);
+
     const minDown = finalPrice
       .times(toDecimal(state.policy.minDownPaymentPct))
       .div(100);
@@ -145,13 +237,19 @@ export function QuoterView({
       paymentMode === "Contado"
         ? finalPrice
         : Decimal.min(finalPrice, Decimal.max(0, chosenDown));
+
+    const tradeInDec = tradeInEnabled
+      ? Decimal.max(0, toDecimal(tiValueUsd))
+      : new Decimal(0);
+
+    const clientCashDue = Decimal.max(0, downUsd.minus(tradeInDec));
     const financed =
       paymentMode === "Contado"
         ? new Decimal(0)
         : Decimal.max(0, finalPrice.minus(downUsd));
 
     const monthlyQuotaUsd =
-      paymentMode === "Financiado"
+      paymentMode === "Crédito directo"
         ? calcMonthlyInstallment(
             financed.toString(),
             months,
@@ -166,22 +264,33 @@ export function QuoterView({
     return {
       basePrice: round2(base),
       discountUsd: round2(discUsd),
+      extrasTotalUsd: round2(extrasTotal),
       adminFeeUsd: round2(adminFee),
       finalPriceUsd: round2(finalPrice),
+      tradeInUsd: round2(tradeInDec),
       minDownUsd: minDown.toDecimalPlaces(0, Decimal.ROUND_CEIL).toFixed(0),
       maxDownUsd: maxDown.toDecimalPlaces(0, Decimal.ROUND_FLOOR).toFixed(0),
       downUsd: round2(downUsd),
       downPct,
+      clientCashDueTodayUsd: round2(clientCashDue),
       financedUsd: round2(financed),
       monthlyQuotaUsd,
-      downBelowMin: paymentMode === "Financiado" && chosenDown.lt(minDown),
+      downBelowMin: paymentMode !== "Contado" && chosenDown.lt(minDown),
+      tradeInExceedsDown:
+        tradeInEnabled &&
+        paymentMode !== "Contado" &&
+        tradeInDec.gt(downUsd),
+      tradeInExceedsTotal: tradeInEnabled && tradeInDec.gte(finalPrice),
     };
   }, [
     selectedVehicle,
     discountPct,
+    activeExtrasList,
     state.policy,
     downPaymentOverride,
     paymentMode,
+    tradeInEnabled,
+    tiValueUsd,
     months,
   ]);
 
@@ -203,6 +312,24 @@ export function QuoterView({
     currentUser.id,
   ]);
 
+  const pendingRequest = useMemo(() => {
+    if (!selectedVehicle) return null;
+    const advId = currentUser.advisorId ?? currentUser.id;
+    return (
+      state.discountRequests.find(
+        (r) =>
+          r.vehicleId === selectedVehicle.id &&
+          r.advisorId === advId &&
+          r.status === "Pendiente"
+      ) ?? null
+    );
+  }, [
+    state.discountRequests,
+    selectedVehicle,
+    currentUser.advisorId,
+    currentUser.id,
+  ]);
+
   const exceedsPolicyDiscount = toDecimal(discountPct).gt(
     toDecimal(state.policy.maxDiscountPct)
   );
@@ -214,6 +341,16 @@ export function QuoterView({
       approvedRequest &&
       toDecimal(approvedRequest.requestedPct).gte(toDecimal(discountPct))
     );
+
+  const defaultPaidToday =
+    paymentCurrency === "LOCAL"
+      ? usdToLocal(
+          calc.clientCashDueTodayUsd,
+          state.policy.exchangeRateLocalPerUsd
+        )
+      : calc.clientCashDueTodayUsd;
+  const effectivePaidToday =
+    paidTodayOverride !== null ? paidTodayOverride : defaultPaidToday;
 
   const handleReserve = () => {
     if (!selectedVehicle) return;
@@ -229,6 +366,23 @@ export function QuoterView({
     } catch (err) {
       onNotify(
         err instanceof Error ? err.message : "No se pudo apartar el vehículo.",
+        true
+      );
+    }
+  };
+
+  const handleReleaseReservation = () => {
+    if (!selectedVehicle) return;
+    try {
+      releaseReservationService(currentUser, selectedVehicle.id);
+      onNotify(
+        `Apartado de ${selectedVehicle.stockCode} liberado: vuelve a estar Disponible.`
+      );
+    } catch (err) {
+      onNotify(
+        err instanceof Error
+          ? err.message
+          : "No se pudo liberar el apartado.",
         true
       );
     }
@@ -256,7 +410,11 @@ export function QuoterView({
   const handleCloseSale = (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedVehicle) return;
-    if (!buyerOpen || !effectiveCustomerName.trim() || !effectiveCustomerPhone.trim()) {
+    if (
+      !buyerOpen ||
+      !effectiveCustomerName.trim() ||
+      !effectiveCustomerPhone.trim()
+    ) {
       setBuyerOpen(true);
       if (buyerFormRef.current) {
         const reduced =
@@ -273,6 +431,18 @@ export function QuoterView({
       );
       return;
     }
+
+    if (tradeInEnabled) {
+      if (!tiBrand.trim() || !tiModel.trim() || !tiVin.trim() || !tiValueUsd) {
+        setTradeInOpen(true);
+        onNotify(
+          "Completa marca, modelo, serial (VIN) y valor acordado del carro en retoma.",
+          true
+        );
+        return;
+      }
+    }
+
     try {
       const opId = closeSaleOperationService(currentUser, {
         vehicleId: selectedVehicle.id,
@@ -281,9 +451,24 @@ export function QuoterView({
         customerDoc,
         customerPhone: effectiveCustomerPhone,
         paymentMode,
+        bankEntityName:
+          paymentMode === "Banco / Financiera" ? bankEntityName : undefined,
         discountPct,
         downPaymentUsd: calc.downUsd,
         months,
+        extras: activeExtrasList,
+        tradeIn: tradeInEnabled
+          ? {
+              brand: tiBrand,
+              model: tiModel,
+              year: Number(tiYear) || 2021,
+              vin: tiVin,
+              plate: tiPlate,
+              mileageKm: Number(tiKm) || 0,
+              agreedValueUsd: tiValueUsd,
+            }
+          : null,
+        initialPaidTodayOriginal: effectivePaidToday,
         paymentCurrency,
         paymentMethod,
         paymentReference: paymentRef,
@@ -293,9 +478,22 @@ export function QuoterView({
       setCustomerPhone("");
       setPaymentRef("");
       setDownPaymentOverride(null);
+      setPaidTodayOverride(null);
       setDiscountPct("0");
+      setEnabledExtras({});
+      setCustomExtraLabel("");
+      setCustomExtraAmount("");
+      setTradeInEnabled(false);
+      setTradeInOpen(false);
+      setTiBrand("");
+      setTiModel("");
+      setTiVin("");
+      setTiPlate("");
+      setTiValueUsd("");
       onNotify(
-        `Venta ${opId} registrada. El pago inicial pasó a Administración para su confirmación.`
+        paymentMode === "Banco / Financiera"
+          ? `Venta ${opId} registrada. Inicial y desembolso bancario pasaron a Administración.`
+          : `Venta ${opId} registrada. Pasó a Administración y Taller.`
       );
     } catch (err) {
       onNotify(
@@ -315,36 +513,54 @@ export function QuoterView({
       `*Cotización — ${state.dealershipName}*`,
       `Vehículo: ${selectedVehicle.brand} ${selectedVehicle.model} (${selectedVehicle.year})`,
       `Modalidad: ${paymentMode}`,
-      `Total (con gastos de gestión): *${formatUsd(calc.finalPriceUsd)}* (${localPrice} a tasa ${state.policy.exchangeRateLocalPerUsd})`,
+      `Total operación: *${formatUsd(calc.finalPriceUsd)}* (${localPrice} a tasa ${state.policy.exchangeRateLocalPerUsd})`,
     ];
-    if (paymentMode === "Financiado") {
+    if (activeExtrasList.length > 0) {
       lines.push(
-        `Inicial (${calc.downPct}%): ${formatUsd(calc.downUsd)}`
+        `Extras incluidos: ${activeExtrasList.map((e) => `${e.label} (${formatUsd(e.amountUsd)})`).join(", ")}`
       );
+    }
+    if (tradeInEnabled && toDecimal(calc.tradeInUsd).gt(0)) {
+      lines.push(
+        `Retoma (${tiBrand} ${tiModel} ${tiYear}): -${formatUsd(calc.tradeInUsd)}`
+      );
+      lines.push(
+        `Neto a pagar hoy por cliente: *${formatUsd(calc.clientCashDueTodayUsd)}*`
+      );
+    }
+    if (paymentMode === "Crédito directo") {
+      lines.push(`Inicial acordada (${calc.downPct}%): ${formatUsd(calc.downUsd)}`);
       lines.push(
         `Plan: *${months} cuotas mensuales de ${formatUsd(calc.monthlyQuotaUsd)}*`
       );
+    } else if (paymentMode === "Banco / Financiera") {
+      lines.push(`Inicial del cliente (${calc.downPct}%): ${formatUsd(calc.downUsd)}`);
+      lines.push(
+        `Financia ${bankEntityName || "Banco"}: *${formatUsd(calc.financedUsd)}*`
+      );
     }
+
     try {
       await navigator.clipboard.writeText(lines.join("\n"));
       setCopiedWa(true);
-      setTimeout(() => setCopiedWa(false), 2000);
+      onNotify("Propuesta copiada lista para pegar en WhatsApp.");
+      setTimeout(() => setCopiedWa(false), 2500);
     } catch {
-      onNotify("No se pudo copiar el mensaje.", true);
+      onNotify("No se pudo copiar al portapapeles en este navegador.", true);
     }
   };
 
   return (
-    <div className="grid gap-4 md:grid-cols-12 md:grid-rows-[auto_1fr] md:items-start pb-24 md:pb-0">
-      {/* Bloque 1: Controles de vehículo, plazo e inicial */}
+    <div className="grid gap-4 md:grid-cols-12 md:grid-rows-[auto_1fr] md:items-start pb-24 md:pb-0 print:block print:pb-0">
+      {/* Bloque 1: Controles de vehículo, extras, retoma, modalidad e inicial */}
       <section className="no-print md:col-span-6 lg:col-span-7 md:col-start-1 md:row-start-1 rounded-2xl border border-slate-200/80 bg-white p-4 sm:p-5 space-y-4">
         <div>
           <h1 className="font-display text-lg font-bold text-slate-900">
-            Cotizador y simulador de cuotas en vivo
+            Cotizador y simulador en vivo
           </h1>
           <p className="text-xs text-slate-500">
-            Mueve la inicial o elige el plazo para calcular al instante la cuota
-            mensual. Descuento máximo permitido:{" "}
+            Calcula contado, crédito directo o financiamiento con banco al
+            instante. Tope vendedor:{" "}
             <strong>{state.policy.maxDiscountPct}%</strong>.
           </p>
         </div>
@@ -358,6 +574,7 @@ export function QuoterView({
             onChange={(e) => {
               setManualVehicleId(e.target.value);
               setDownPaymentOverride(null);
+              setPaidTodayOverride(null);
             }}
             className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-300 bg-white px-3 text-xs font-semibold"
           >
@@ -371,38 +588,81 @@ export function QuoterView({
         </label>
 
         {isAlreadyReserved && selectedVehicle && (
-          <div className="flex items-start gap-2.5 rounded-xl border border-blue-200 bg-blue-50/80 p-3.5 text-xs text-slate-800">
-            <Timer className="mt-0.5 h-4 w-4 shrink-0 text-blue-800" />
-            <div>
-              <div className="font-bold text-blue-950">
-                Vehículo actualmente apartado
-              </div>
-              <div className="mt-0.5 text-[11px] text-slate-700">
-                Apartado por <strong>{selectedVehicle.reservedByName}</strong>{" "}
-                hasta{" "}
-                {selectedVehicle.reservedUntil?.slice(0, 16).replace("T", " ")}.{" "}
-                {isReservedByAnother
-                  ? "No está disponible para que otros vendedores lo aparten ni vendan."
-                  : "Tu usuario tiene permiso para confirmar esta venta."}
+          <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between rounded-xl border border-blue-200 bg-blue-50/80 p-3.5 text-xs text-slate-800">
+            <div className="flex items-start gap-2.5">
+              <Timer className="mt-0.5 h-4 w-4 shrink-0 text-blue-800" />
+              <div>
+                <div className="font-bold text-blue-950">
+                  Vehículo actualmente apartado
+                </div>
+                <div className="mt-0.5 text-[11px] text-slate-700">
+                  Apartado por <strong>{selectedVehicle.reservedByName}</strong>{" "}
+                  hasta{" "}
+                  {selectedVehicle.reservedUntil?.slice(0, 16).replace("T", " ")}
+                  .{" "}
+                  {isReservedByAnother
+                    ? "No está disponible para otros vendedores."
+                    : "Puedes cerrar esta venta o liberar el apartado."}
+                </div>
               </div>
             </div>
+            {canReleaseCurrent && (
+              <button
+                type="button"
+                onClick={handleReleaseReservation}
+                className="inline-flex min-h-[38px] shrink-0 items-center justify-center gap-1.5 rounded-xl border border-blue-300 bg-white px-3 text-xs font-semibold text-blue-900 hover:bg-blue-100"
+              >
+                <Unlock className="h-3.5 w-3.5" />
+                Liberar apartado
+              </button>
+            )}
           </div>
         )}
 
-        {/* Modalidad y Descuento */}
-        <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
+        {/* Descuento aprobado o pendiente del vendedor */}
+        {approvedRequest && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-300 bg-emerald-50 p-3 text-xs">
+            <span className="font-semibold text-emerald-950">
+              Gerencia aprobó hasta <strong>-{approvedRequest.requestedPct}%</strong> de descuento en este vehículo.
+            </span>
+            <button
+              type="button"
+              onClick={() => setDiscountPct(approvedRequest.requestedPct)}
+              className="min-h-[36px] rounded-xl bg-emerald-700 px-3 text-xs font-semibold text-white hover:bg-emerald-800"
+            >
+              Aplicar {approvedRequest.requestedPct}%
+            </button>
+          </div>
+        )}
+        {!approvedRequest && pendingRequest && (
+          <div className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900">
+            Solicitud de <strong>-{pendingRequest.requestedPct}%</strong> enviada; esperando aprobación de Gerencia.
+          </div>
+        )}
+
+        {/* 3 Modalidades reales de pago + Descuento */}
+        <div className="space-y-3">
           <div className="text-xs">
-            <span className="font-semibold text-slate-700">Forma de pago</span>
-            <div className="mt-1 grid grid-cols-2 gap-1.5 rounded-xl bg-slate-100 p-1">
-              {(["Financiado", "Contado"] as const).map((mode) => (
+            <span className="font-semibold text-slate-700">Modalidad de venta</span>
+            <div className="mt-1 grid grid-cols-3 gap-1.5 rounded-xl bg-slate-100 p-1">
+              {(
+                [
+                  "Contado",
+                  "Crédito directo",
+                  "Banco / Financiera",
+                ] as const
+              ).map((mode) => (
                 <button
                   key={mode}
                   type="button"
-                  onClick={() => setPaymentMode(mode)}
-                  className={`min-h-[40px] rounded-lg text-xs font-semibold transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-slate-400/60 ${
+                  onClick={() => {
+                    setPaymentMode(mode);
+                    setPaidTodayOverride(null);
+                  }}
+                  className={`min-h-[40px] rounded-lg px-2 text-[11px] sm:text-xs font-semibold transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-slate-400/60 ${
                     paymentMode === mode
                       ? "bg-white text-slate-900 shadow-2xs"
-                      : "text-slate-600"
+                      : "text-slate-600 hover:text-slate-900"
                   }`}
                 >
                   {mode}
@@ -411,7 +671,7 @@ export function QuoterView({
             </div>
           </div>
 
-          <label className="text-xs">
+          <label className="block text-xs sm:max-w-xs">
             <span className="font-semibold text-slate-700">
               Descuento (%) · Tope {state.policy.maxDiscountPct}%
             </span>
@@ -427,30 +687,65 @@ export function QuoterView({
           </label>
         </div>
 
-        {/* Plazo en botones rápidos + Inicial con slider en vivo */}
-        {paymentMode === "Financiado" && (
+        {/* Controles para Crédito directo o Banco / Financiera */}
+        {paymentMode !== "Contado" && (
           <div className="space-y-4 rounded-xl border border-slate-200 bg-slate-50/70 p-4">
-            <div className="text-xs">
-              <span className="font-semibold text-slate-700">
-                Plazo de financiamiento (meses)
-              </span>
-              <div className="mt-2 grid grid-cols-4 gap-2">
-                {state.policy.allowedMonths.map((m) => (
-                  <button
-                    key={m}
-                    type="button"
-                    onClick={() => setMonths(m)}
-                    className={`min-h-[44px] rounded-xl border text-xs font-bold tabular-nums transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-slate-400/60 ${
-                      months === m
-                        ? "border-slate-900 bg-slate-900 text-white"
-                        : "border-slate-200 bg-white text-slate-700 hover:bg-slate-100"
-                    }`}
-                  >
-                    {m} m
-                  </button>
-                ))}
+            {paymentMode === "Banco / Financiera" && (
+              <div className="space-y-2 text-xs">
+                <label className="block">
+                  <span className="flex items-center gap-1.5 font-semibold text-slate-700">
+                    <Building2 className="h-3.5 w-3.5 text-slate-600" />
+                    Banco o entidad financiera *
+                  </span>
+                  <input
+                    value={bankEntityName}
+                    onChange={(e) => setBankEntityName(e.target.value)}
+                    placeholder="Ej. Banesco, Provincial, Mercantil..."
+                    className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-300 bg-white px-3 text-xs font-semibold"
+                  />
+                </label>
+                <div className="flex flex-wrap gap-1.5">
+                  {QUICK_BANKS.map((bank) => (
+                    <button
+                      key={bank}
+                      type="button"
+                      onClick={() => setBankEntityName(bank)}
+                      className={`min-h-[32px] rounded-lg border px-2.5 text-[11px] font-semibold ${
+                        bankEntityName === bank
+                          ? "border-slate-900 bg-slate-900 text-white"
+                          : "border-slate-200 bg-white text-slate-600 hover:bg-slate-100"
+                      }`}
+                    >
+                      {bank}
+                    </button>
+                  ))}
+                </div>
               </div>
-            </div>
+            )}
+
+            {paymentMode === "Crédito directo" && (
+              <div className="text-xs">
+                <span className="font-semibold text-slate-700">
+                  Plazo de financiamiento (meses)
+                </span>
+                <div className="mt-2 grid grid-cols-4 gap-2">
+                  {state.policy.allowedMonths.map((m) => (
+                    <button
+                      key={m}
+                      type="button"
+                      onClick={() => setMonths(m)}
+                      className={`min-h-[44px] rounded-xl border text-xs font-bold tabular-nums transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-slate-400/60 ${
+                        months === m
+                          ? "border-slate-900 bg-slate-900 text-white"
+                          : "border-slate-200 bg-white text-slate-700 hover:bg-slate-100"
+                      }`}
+                    >
+                      {m} m
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
 
             <div className="space-y-2 text-xs">
               <div className="flex items-center justify-between">
@@ -473,11 +768,14 @@ export function QuoterView({
                 )}
                 step={100}
                 value={Math.round(Number(calc.downUsd))}
-                onChange={(e) => setDownPaymentOverride(e.target.value)}
+                onChange={(e) => {
+                  setDownPaymentOverride(e.target.value);
+                  setPaidTodayOverride(null);
+                }}
                 className="w-full accent-slate-900 h-2 cursor-pointer"
               />
 
-              <div className="grid grid-cols-2 gap-2 items-center pt-1">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 items-center pt-1">
                 <input
                   type="number"
                   min={0}
@@ -488,11 +786,16 @@ export function QuoterView({
                       ? downPaymentOverride
                       : Number(calc.downUsd).toFixed(0)
                   }
-                  onChange={(e) => setDownPaymentOverride(e.target.value)}
+                  onChange={(e) => {
+                    setDownPaymentOverride(e.target.value);
+                    setPaidTodayOverride(null);
+                  }}
                   className="min-h-[44px] rounded-xl border border-slate-300 bg-white px-3 text-xs font-bold tabular-nums"
                 />
                 <div className="rounded-xl bg-white border border-slate-200 px-3 py-2 text-[11px] text-slate-600 tabular-nums">
-                  Saldo a financiar:{" "}
+                  {paymentMode === "Banco / Financiera"
+                    ? "Desembolsa el banco:"
+                    : "Saldo financiado:"}{" "}
                   <strong className="text-slate-900 tabular-nums">
                     {formatUsd(calc.financedUsd)}
                   </strong>
@@ -501,6 +804,220 @@ export function QuoterView({
             </div>
           </div>
         )}
+
+        {/* Bloque colapsable: Adicionales opcionales */}
+        <div className="rounded-xl border border-slate-200 bg-white overflow-hidden">
+          <button
+            type="button"
+            aria-expanded={extrasOpen}
+            onClick={() => setExtrasOpen((prev) => !prev)}
+            className="flex min-h-[48px] w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left text-xs hover:bg-slate-50"
+          >
+            <div className="flex items-center gap-2 font-bold text-slate-900">
+              <Plus className="h-4 w-4 text-slate-500" />
+              <span>Agregar extras o servicios</span>
+              {toDecimal(calc.extrasTotalUsd).gt(0) && (
+                <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold tabular-nums text-emerald-800">
+                  +{formatUsd(calc.extrasTotalUsd)}
+                </span>
+              )}
+            </div>
+            <ChevronDown
+              className={`h-4 w-4 text-slate-500 transition-transform ${
+                extrasOpen ? "rotate-180" : ""
+              }`}
+            />
+          </button>
+
+          {extrasOpen && (
+            <div className="border-t border-slate-100 p-3.5 space-y-2.5 text-xs">
+              {PRESET_EXTRAS.map((preset) => {
+                const checked = Boolean(enabledExtras[preset.id]);
+                return (
+                  <div
+                    key={preset.id}
+                    className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50/70 px-3 py-2"
+                  >
+                    <label className="flex flex-1 cursor-pointer items-center gap-2.5">
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={(e) => {
+                          setEnabledExtras((prev) => ({
+                            ...prev,
+                            [preset.id]: e.target.checked,
+                          }));
+                          setPaidTodayOverride(null);
+                        }}
+                        className="h-4 w-4 rounded border-slate-300 accent-slate-900"
+                      />
+                      <span className="font-semibold text-slate-800">
+                        {preset.label}
+                      </span>
+                    </label>
+                    <input
+                      type="number"
+                      min="1"
+                      step="10"
+                      aria-label={`Monto USD de ${preset.label}`}
+                      value={extraAmounts[preset.id] ?? preset.defaultUsd}
+                      onChange={(e) =>
+                        setExtraAmounts((prev) => ({
+                          ...prev,
+                          [preset.id]: e.target.value,
+                        }))
+                      }
+                      className="min-h-[36px] w-24 rounded-lg border border-slate-300 bg-white px-2 text-right text-xs font-bold tabular-nums"
+                    />
+                  </div>
+                );
+              })}
+
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-3 pt-1">
+                <input
+                  value={customExtraLabel}
+                  onChange={(e) => setCustomExtraLabel(e.target.value)}
+                  placeholder="Otro servicio adicional..."
+                  className="min-h-[40px] sm:col-span-2 rounded-xl border border-slate-300 px-3 text-xs"
+                />
+                <input
+                  type="number"
+                  min="0"
+                  step="10"
+                  value={customExtraAmount}
+                  onChange={(e) => setCustomExtraAmount(e.target.value)}
+                  placeholder="Monto USD"
+                  className="min-h-[40px] rounded-xl border border-slate-300 px-3 text-xs font-bold tabular-nums"
+                />
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Bloque colapsable: Carro en parte de pago / Retoma */}
+        <div className="rounded-xl border border-slate-200 bg-white overflow-hidden">
+          <button
+            type="button"
+            aria-expanded={tradeInOpen}
+            onClick={() => setTradeInOpen((prev) => !prev)}
+            className="flex min-h-[48px] w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left text-xs hover:bg-slate-50"
+          >
+            <div className="flex items-center gap-2 font-bold text-slate-900">
+              <CarFront className="h-4 w-4 text-slate-500" />
+              <span>¿El cliente entrega un carro en parte de pago?</span>
+              {tradeInEnabled && toDecimal(calc.tradeInUsd).gt(0) && (
+                <span className="rounded-full bg-blue-100 px-2 py-0.5 text-[10px] font-bold tabular-nums text-blue-900">
+                  -{formatUsd(calc.tradeInUsd)}
+                </span>
+              )}
+            </div>
+            <ChevronDown
+              className={`h-4 w-4 text-slate-500 transition-transform ${
+                tradeInOpen ? "rotate-180" : ""
+              }`}
+            />
+          </button>
+
+          {tradeInOpen && (
+            <div className="border-t border-slate-100 p-3.5 space-y-3 text-xs">
+              <label className="flex min-h-[40px] cursor-pointer items-center gap-2.5 rounded-xl border border-slate-200 bg-slate-50 px-3 font-semibold text-slate-800">
+                <input
+                  type="checkbox"
+                  checked={tradeInEnabled}
+                  onChange={(e) => {
+                    setTradeInEnabled(e.target.checked);
+                    setPaidTodayOverride(null);
+                  }}
+                  className="h-4 w-4 rounded border-slate-300 accent-slate-900"
+                />
+                <span>
+                  Aplicar vehículo en parte de pago (se creará automáticamente en
+                  Taller)
+                </span>
+              </label>
+
+              {tradeInEnabled && (
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                  <label>
+                    <span className="font-semibold text-slate-700">Marca *</span>
+                    <input
+                      value={tiBrand}
+                      onChange={(e) => setTiBrand(e.target.value)}
+                      placeholder="Ej. Nordic"
+                      className="mt-1 min-h-[40px] w-full rounded-xl border border-slate-300 px-3 text-xs"
+                    />
+                  </label>
+                  <label>
+                    <span className="font-semibold text-slate-700">Modelo *</span>
+                    <input
+                      value={tiModel}
+                      onChange={(e) => setTiModel(e.target.value)}
+                      placeholder="Ej. Sedán Touring"
+                      className="mt-1 min-h-[40px] w-full rounded-xl border border-slate-300 px-3 text-xs"
+                    />
+                  </label>
+                  <label>
+                    <span className="font-semibold text-slate-700">Año</span>
+                    <input
+                      type="number"
+                      value={tiYear}
+                      onChange={(e) => setTiYear(e.target.value)}
+                      className="mt-1 min-h-[40px] w-full rounded-xl border border-slate-300 px-3 text-xs tabular-nums"
+                    />
+                  </label>
+                  <label>
+                    <span className="font-semibold text-slate-700">
+                      Valor acordado (USD) *
+                    </span>
+                    <input
+                      type="number"
+                      min="1"
+                      step="50"
+                      value={tiValueUsd}
+                      onChange={(e) => {
+                        setTiValueUsd(e.target.value);
+                        setPaidTodayOverride(null);
+                      }}
+                      placeholder="Ej. 8500"
+                      className="mt-1 min-h-[40px] w-full rounded-xl border border-slate-300 px-3 text-xs font-bold tabular-nums"
+                    />
+                  </label>
+                  <label>
+                    <span className="font-semibold text-slate-700">
+                      Serial de carrocería (VIN) *
+                    </span>
+                    <input
+                      value={tiVin}
+                      onChange={(e) => setTiVin(e.target.value)}
+                      placeholder="Ej. 9GA77RET210000888"
+                      className="mt-1 min-h-[40px] w-full rounded-xl border border-slate-300 px-3 font-mono text-xs uppercase"
+                    />
+                  </label>
+                  <div className="grid grid-cols-2 gap-2">
+                    <label>
+                      <span className="font-semibold text-slate-700">Placa</span>
+                      <input
+                        value={tiPlate}
+                        onChange={(e) => setTiPlate(e.target.value)}
+                        placeholder="AE512KL"
+                        className="mt-1 min-h-[40px] w-full rounded-xl border border-slate-300 px-2.5 font-mono text-xs uppercase"
+                      />
+                    </label>
+                    <label>
+                      <span className="font-semibold text-slate-700">Km</span>
+                      <input
+                        type="number"
+                        value={tiKm}
+                        onChange={(e) => setTiKm(e.target.value)}
+                        className="mt-1 min-h-[40px] w-full rounded-xl border border-slate-300 px-2.5 text-xs tabular-nums"
+                      />
+                    </label>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
 
         {/* Bloqueo de Descuento fuera de límite */}
         {discountBlocked && (
@@ -532,14 +1049,14 @@ export function QuoterView({
         )}
       </section>
 
-      {/* Bloque 2: Tarjeta de Resumen / Propuesta (inmediatamente debajo en móvil, columna derecha pegajosa en PC) */}
-      <aside className="md:col-span-6 lg:col-span-5 md:col-start-7 lg:col-start-8 md:row-start-1 md:row-span-2 md:sticky md:top-20 space-y-4">
+      {/* Bloque 2: Tarjeta de Resumen / Propuesta (inmediatamente debajo en móvil, pegajosa en PC, limpia al imprimir) */}
+      <aside className="md:col-span-6 lg:col-span-5 md:col-start-7 lg:col-start-8 md:row-start-1 md:row-span-2 md:sticky md:top-20 space-y-4 print:static print:w-full">
         {selectedVehicle && (
-          <div className="rounded-2xl border border-slate-200/80 bg-white p-4 sm:p-5 space-y-4">
+          <div className="rounded-2xl border border-slate-200/80 bg-white p-4 sm:p-5 space-y-4 print:border-0 print:p-0">
             <div className="flex items-start justify-between gap-2 border-b border-slate-100 pb-3">
               <div className="min-w-0">
                 <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
-                  Propuesta · {state.dealershipName}
+                  Propuesta · {state.dealershipName} ({state.dealershipRif})
                 </div>
                 <h2 className="mt-0.5 font-display text-base font-bold text-slate-900">
                   {selectedVehicle.brand} {selectedVehicle.model} (
@@ -549,6 +1066,11 @@ export function QuoterView({
                   {selectedVehicle.version} · Serial{" "}
                   <span className="font-mono">{selectedVehicle.vin}</span>
                 </p>
+                {effectiveCustomerName && (
+                  <p className="mt-1 text-xs font-semibold text-slate-700">
+                    Para: {effectiveCustomerName}
+                  </p>
+                )}
               </div>
               <span className="shrink-0 rounded-lg bg-slate-100 px-2 py-1 font-mono text-[11px] font-bold text-slate-800">
                 {selectedVehicle.stockCode}
@@ -556,7 +1078,7 @@ export function QuoterView({
             </div>
 
             <div className="rounded-2xl bg-slate-900 p-4 text-white">
-              {paymentMode === "Financiado" ? (
+              {paymentMode === "Crédito directo" ? (
                 <>
                   <div className="text-[11px] text-slate-300">
                     Cuota mensual estimada ({months} meses)
@@ -578,10 +1100,23 @@ export function QuoterView({
                     (Tasa {state.policy.exchangeRateLocalPerUsd})
                   </div>
                 </>
+              ) : paymentMode === "Banco / Financiera" ? (
+                <>
+                  <div className="text-[11px] text-slate-300">
+                    Desembolso de {bankEntityName || "Banco / Financiera"}
+                  </div>
+                  <div className="mt-1 font-display text-3xl font-bold tabular-nums text-white">
+                    {formatUsd(calc.financedUsd)}
+                  </div>
+                  <div className="mt-1 text-xs tabular-nums text-slate-300">
+                    Inicial del cliente: {formatUsd(calc.downUsd)} (Sin cuotas en
+                    concesionario)
+                  </div>
+                </>
               ) : (
                 <>
                   <div className="text-[11px] text-slate-300">
-                    Total de contado (con gastos de gestión)
+                    Total operación de contado
                   </div>
                   <div className="mt-1 font-display text-3xl font-bold tabular-nums text-white">
                     {formatUsd(calc.finalPriceUsd)}
@@ -614,6 +1149,14 @@ export function QuoterView({
                   </dd>
                 </div>
               )}
+              {activeExtrasList.map((ex) => (
+                <div key={ex.id} className="flex justify-between text-slate-700">
+                  <dt>Extra: {ex.label}</dt>
+                  <dd className="font-semibold tabular-nums">
+                    +{formatUsd(ex.amountUsd)}
+                  </dd>
+                </div>
+              ))}
               <div className="flex justify-between">
                 <dt className="text-slate-500">Gastos de gestión y trámites</dt>
                 <dd className="font-semibold tabular-nums">
@@ -622,19 +1165,43 @@ export function QuoterView({
               </div>
               <div className="flex justify-between border-t border-slate-200 pt-2 font-bold text-slate-900">
                 <dt>Total operación</dt>
-                <dd className="tabular-nums">
-                  {formatUsd(calc.finalPriceUsd)}
-                </dd>
+                <dd className="tabular-nums">{formatUsd(calc.finalPriceUsd)}</dd>
               </div>
-              {paymentMode === "Financiado" && (
+              {paymentMode !== "Contado" && (
                 <div className="flex justify-between text-slate-700">
-                  <dt>Inicial acordada hoy</dt>
+                  <dt>Inicial acordada ({calc.downPct}%)</dt>
                   <dd className="font-bold tabular-nums">
                     {formatUsd(calc.downUsd)}
                   </dd>
                 </div>
               )}
+              {tradeInEnabled && toDecimal(calc.tradeInUsd).gt(0) && (
+                <div className="flex justify-between text-blue-800">
+                  <dt>
+                    Menos retoma ({tiBrand || "Vehículo"} {tiModel} {tiYear})
+                  </dt>
+                  <dd className="font-bold tabular-nums">
+                    -{formatUsd(calc.tradeInUsd)}
+                  </dd>
+                </div>
+              )}
+              {(paymentMode !== "Contado" ||
+                (tradeInEnabled && toDecimal(calc.tradeInUsd).gt(0))) && (
+                <div className="flex justify-between rounded-xl bg-slate-50 px-3 py-2 font-bold text-slate-900">
+                  <dt>Dinero a pagar hoy por cliente</dt>
+                  <dd className="tabular-nums">
+                    {formatUsd(calc.clientCashDueTodayUsd)}
+                  </dd>
+                </div>
+              )}
             </dl>
+
+            <div className="hidden print:block border-t border-slate-200 pt-3 text-[11px] text-slate-500">
+              Cotización emitida por {currentUser.name} · {state.city} · Tasa
+              referencial {state.policy.exchangeRateLocalPerUsd}{" "}
+              {state.policy.localCurrencyLabel}/USD. Válida sujeta a
+              disponibilidad del vehículo.
+            </div>
 
             <div className="no-print flex flex-wrap gap-2 pt-2">
               <button
@@ -691,6 +1258,17 @@ export function QuoterView({
                 </span>
               </div>
             )}
+
+            {(calc.tradeInExceedsDown || calc.tradeInExceedsTotal) && (
+              <div className="no-print flex items-center gap-2 rounded-xl bg-rose-50 p-3 text-[11px] text-rose-700">
+                <AlertTriangle className="h-4 w-4 shrink-0" />
+                <span>
+                  {calc.tradeInExceedsTotal
+                    ? "La retoma no puede igualar o superar el total de la operación."
+                    : "La retoma supera la inicial acordada. Sube la inicial o selecciona Contado."}
+                </span>
+              </div>
+            )}
           </div>
         )}
       </aside>
@@ -731,7 +1309,7 @@ export function QuoterView({
           <div className="border-t border-slate-100 p-4 sm:p-5 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-[11px] font-bold uppercase tracking-wide text-slate-500">
-                Datos del comprador y primer pago
+                Datos del comprador y primer abono
               </span>
               <select
                 aria-label="Cargar datos de un cliente guardado"
@@ -783,16 +1361,17 @@ export function QuoterView({
               </label>
             </div>
 
-            <div className="grid grid-cols-1 gap-3 xl:grid-cols-3">
+            <div className="grid grid-cols-1 gap-3 xl:grid-cols-4">
               <label className="text-xs">
                 <span className="font-semibold text-slate-700">
                   Moneda de pago
                 </span>
                 <select
                   value={paymentCurrency}
-                  onChange={(e) =>
-                    setPaymentCurrency(e.target.value as "USD" | "LOCAL")
-                  }
+                  onChange={(e) => {
+                    setPaymentCurrency(e.target.value as "USD" | "LOCAL");
+                    setPaidTodayOverride(null);
+                  }}
                   className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-300 bg-white px-2.5 text-xs font-semibold"
                 >
                   <option value="USD">Dólares (USD)</option>
@@ -801,6 +1380,19 @@ export function QuoterView({
                     {state.policy.exchangeRateLocalPerUsd})
                   </option>
                 </select>
+              </label>
+              <label className="text-xs">
+                <span className="font-semibold text-slate-700">
+                  Abona hoy ({paymentCurrency === "LOCAL" ? state.policy.localCurrencyLabel : "USD"})
+                </span>
+                <input
+                  type="number"
+                  min="0"
+                  step="1"
+                  value={effectivePaidToday}
+                  onChange={(e) => setPaidTodayOverride(e.target.value)}
+                  className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-300 px-3 text-xs font-bold tabular-nums"
+                />
               </label>
               <label className="text-xs">
                 <span className="font-semibold text-slate-700">
@@ -835,7 +1427,9 @@ export function QuoterView({
               !selectedVehicle ||
               isReservedByAnother ||
               discountBlocked ||
-              calc.downBelowMin
+              calc.downBelowMin ||
+              calc.tradeInExceedsDown ||
+              calc.tradeInExceedsTotal
             }
             className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-slate-900 px-5 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-40 focus:outline-none focus-visible:ring-2 focus-visible:ring-slate-400/60"
           >
@@ -861,14 +1455,16 @@ export function QuoterView({
           <div className="flex items-center justify-between gap-2">
             <div className="min-w-0">
               <div className="text-[10px] leading-tight text-slate-500">
-                {paymentMode === "Financiado"
+                {paymentMode === "Crédito directo"
                   ? `Cuota (${months}m)`
-                  : "Total contado"}
+                  : paymentMode === "Banco / Financiera"
+                    ? "Inicial neta hoy"
+                    : "Neto contado"}
               </div>
               <div className="text-sm font-bold text-slate-900 tabular-nums">
-                {paymentMode === "Financiado"
+                {paymentMode === "Crédito directo"
                   ? `${formatUsd(calc.monthlyQuotaUsd)}/m`
-                  : formatUsd(calc.finalPriceUsd)}
+                  : formatUsd(calc.clientCashDueTodayUsd)}
               </div>
             </div>
             <div className="flex shrink-0 items-center gap-2">
@@ -884,7 +1480,11 @@ export function QuoterView({
                 type="submit"
                 form="quoter-sale-form"
                 disabled={
-                  isReservedByAnother || discountBlocked || calc.downBelowMin
+                  isReservedByAnother ||
+                  discountBlocked ||
+                  calc.downBelowMin ||
+                  calc.tradeInExceedsDown ||
+                  calc.tradeInExceedsTotal
                 }
                 className="min-h-[44px] rounded-xl bg-slate-900 px-3.5 text-xs font-semibold text-white disabled:opacity-40 focus:outline-none focus-visible:ring-2 focus-visible:ring-slate-400/60"
               >

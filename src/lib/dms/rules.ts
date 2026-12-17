@@ -16,11 +16,11 @@ import type {
 } from "./types";
 
 export const ALLOWED_VEHICLE_TRANSITIONS: Record<VehicleStatus, VehicleStatus[]> = {
-  "En Tránsito": ["En preparación"],
+  "En Tránsito": ["En preparación", "Disponible"],
   "En preparación": ["Disponible"],
   Disponible: ["Reservado", "En preparación"],
   Reservado: ["Disponible", "Vendido (En Trámite)"],
-  "Vendido (En Trámite)": ["Entregado"],
+  "Vendido (En Trámite)": ["Entregado", "Disponible"],
   Entregado: [],
 };
 
@@ -163,6 +163,9 @@ export interface DeliveryGateEvaluation {
   legalOk: boolean;
   verifiedAmountUsd: string;
   requiredAmountUsd: string;
+  verifiedClientUsd: string;
+  verifiedBankUsd: string;
+  pendingBankDisbursementUsd: string;
   pdiCompletedCount: number;
   legalCompletedCount: number;
   blockers: string[];
@@ -174,12 +177,33 @@ export function evaluateDeliveryGate(
   pdi: PdiChecklist | undefined,
   legal: LegalDossier | undefined
 ): DeliveryGateEvaluation {
-  const verifiedTotal = payments
-    .filter((p) => p.operationId === operation.id && p.status === "Verificado")
-    .reduce((acc, p) => acc.plus(toDecimal(p.amountUsd)), new Decimal(0));
+  const opVerifiedPays = payments.filter(
+    (p) => p.operationId === operation.id && p.status === "Verificado"
+  );
 
+  let verifiedClient = new Decimal(0);
+  let verifiedBank = new Decimal(0);
+  for (const p of opVerifiedPays) {
+    if (p.kind === "desembolso_bancario") {
+      verifiedBank = verifiedBank.plus(toDecimal(p.amountUsd));
+    } else {
+      verifiedClient = verifiedClient.plus(toDecimal(p.amountUsd));
+    }
+  }
+
+  const verifiedTotal = verifiedClient.plus(verifiedBank);
   const required = toDecimal(operation.requiredInitialOrCashUsd);
-  const financeOk = verifiedTotal.gte(required);
+  const pendingBankPay = payments.find(
+    (p) =>
+      p.operationId === operation.id &&
+      p.kind === "desembolso_bancario" &&
+      p.status === "Pendiente de Verificación"
+  );
+
+  const bankPending =
+    operation.paymentMode === "Banco / Financiera" &&
+    operation.bankDisbursementStatus === "Pendiente";
+  const financeOk = verifiedTotal.gte(required) && !bankPending;
 
   const pdiItems = pdi
     ? [
@@ -205,9 +229,25 @@ export function evaluateDeliveryGate(
 
   const blockers: string[] = [];
   if (!financeOk) {
-    blockers.push(
-      `Falta confirmar el pago completo ${operation.paymentMode === "Contado" ? "de contado" : "de la inicial"} en Administración (${formatUsd(verifiedTotal.toString())} confirmado de ${formatUsd(required.toString())}).`
-    );
+    if (operation.paymentMode === "Banco / Financiera") {
+      const clientRequired = Decimal.max(
+        0,
+        required.minus(toDecimal(operation.bankDisbursementUsd))
+      );
+      if (verifiedClient.lt(clientRequired)) {
+        blockers.push(
+          `Falta confirmar la inicial del cliente en Administración (${formatUsd(verifiedClient.toString())} confirmado de ${formatUsd(clientRequired.toString())}).`
+        );
+      } else {
+        blockers.push(
+          `Falta confirmar el desembolso bancario de ${operation.bankEntityName || "la entidad financiera"} (${formatUsd(pendingBankPay?.amountUsd ?? operation.bankDisbursementUsd)}) en Administración.`
+        );
+      }
+    } else {
+      blockers.push(
+        `Falta confirmar el pago completo ${operation.paymentMode === "Contado" ? "de contado" : "de la inicial"} en Administración (${formatUsd(verifiedTotal.toString())} confirmado de ${formatUsd(required.toString())}).`
+      );
+    }
   }
   if (!pdiOk) {
     blockers.push(
@@ -223,12 +263,20 @@ export function evaluateDeliveryGate(
   }
 
   return {
-    canDeliver: financeOk && pdiOk && legalOk && !operation.deliveredAt,
+    canDeliver:
+      financeOk &&
+      pdiOk &&
+      legalOk &&
+      !operation.deliveredAt &&
+      !operation.cancelledAt,
     financeOk,
     pdiOk,
     legalOk,
     verifiedAmountUsd: round2(verifiedTotal),
     requiredAmountUsd: round2(required),
+    verifiedClientUsd: round2(verifiedClient),
+    verifiedBankUsd: round2(verifiedBank),
+    pendingBankDisbursementUsd: bankPending ? operation.bankDisbursementUsd : "0.00",
     pdiCompletedCount,
     legalCompletedCount,
     blockers,

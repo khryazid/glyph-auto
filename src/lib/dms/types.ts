@@ -118,6 +118,8 @@ export const VEHICLE_STATUS_ORDER: VehicleStatus[] = [
 
 export type ExpenseKind = "Preparación y taller" | "Legal" | "Operativo";
 
+export type VehicleOwnership = "Propio" | "En consignación";
+
 export interface VehicleExpense {
   id: string;
   vehicleId: string;
@@ -125,6 +127,7 @@ export interface VehicleExpense {
   category: string;
   description: string;
   amountUsd: string;
+  expenseDate?: string;
   addedByName: string;
   addedByRole: UserRole;
   createdAt: string;
@@ -145,6 +148,9 @@ export interface Vehicle {
   mileageKm: number;
   location: string;
   status: VehicleStatus;
+  ownershipType: VehicleOwnership;
+  consignorName: string | null;
+  consignorPayoutUsd: string | null;
   enteredPatioAt: string;
   acquisitionCostUsd: string;
   listPriceUsd: string;
@@ -157,12 +163,19 @@ export interface Vehicle {
 }
 
 export interface RoleProjectedVehicle {
-  vehicle: Omit<Vehicle, "acquisitionCostUsd"> & {
+  vehicle: Omit<
+    Vehicle,
+    "acquisitionCostUsd" | "consignorPayoutUsd" | "consignorName"
+  > & {
     acquisitionCostUsd: string | null;
+    consignorPayoutUsd: string | null;
+    consignorName: string | null;
   };
   expenses: VehicleExpense[];
   financials: {
     acquisitionCostUsd: string;
+    baseCostLabel: "Costo de compra" | "Liquidación al propietario";
+    isConsignment: boolean;
     pdiExpensesUsd: string;
     legalAndOpsExpensesUsd: string;
     totalRealCostUsd: string;
@@ -260,6 +273,44 @@ export interface PricingPolicy {
   reservationHours: number;
 }
 
+export type PaymentMode = "Contado" | "Crédito directo" | "Banco / Financiera";
+
+export interface SaleExtraItem {
+  id: string;
+  label: string;
+  amountUsd: string;
+}
+
+export interface TradeInInfo {
+  brand: string;
+  model: string;
+  year: number;
+  vin: string;
+  plate: string;
+  mileageKm: number;
+  agreedValueUsd: string;
+  createdVehicleId?: string;
+  createdStockCode?: string;
+}
+
+export type CancellationReason =
+  | "Crédito bancario rechazado"
+  | "Cliente desistió"
+  | "Cambio por otro modelo"
+  | "Incumplimiento de pago";
+
+export const CANCELLATION_REASONS: CancellationReason[] = [
+  "Crédito bancario rechazado",
+  "Cliente desistió",
+  "Cambio por otro modelo",
+  "Incumplimiento de pago",
+];
+
+export type CancellationFundsAction =
+  | "Sin pagos"
+  | "Devolver dinero al cliente"
+  | "Dejar como saldo a favor";
+
 export interface SaleOperation {
   id: string;
   vehicleId: string;
@@ -269,27 +320,40 @@ export interface SaleOperation {
   customerName: string;
   customerDoc: string;
   customerPhone: string;
-  paymentMode: "Contado" | "Financiado";
+  paymentMode: PaymentMode;
   basePriceUsd: string;
   discountPct: string;
   discountUsd: string;
+  extras: SaleExtraItem[];
+  extrasTotalUsd: string;
   adminFeeUsd: string;
   finalPriceUsd: string;
+  tradeIn: TradeInInfo | null;
+  tradeInValueUsd: string;
+  downPaymentTotalUsd: string;
   requiredInitialOrCashUsd: string;
   financedAmountUsd: string;
   months: number;
   monthlyRatePct: string;
   monthlyInstallmentUsd: string;
+  bankEntityName: string | null;
+  bankDisbursementUsd: string;
+  bankDisbursementStatus: "No aplica" | "Pendiente" | "Confirmado";
   totalCostSnapshotUsd: string;
   netProfitSnapshotUsd: string;
   createdAt: string;
   deliveredAt: string | null;
+  cancelledAt: string | null;
+  cancellationReason: CancellationReason | null;
+  cancellationFundsAction: CancellationFundsAction | null;
 }
 
 export interface PaymentRecord {
   id: string;
   operationId: string;
   installmentId: string | null;
+  kind?: "cliente" | "desembolso_bancario";
+  bankEntityName?: string | null;
   concept: string;
   amountUsd: string;
   currency: "USD" | "LOCAL";
@@ -297,7 +361,8 @@ export interface PaymentRecord {
   exchangeRateApplied: string;
   method: string;
   reference: string;
-  status: "Pendiente de Verificación" | "Verificado" | "Rechazado";
+  status: "Pendiente de Verificación" | "Verificado" | "Rechazado" | "Devuelto";
+  rejectionReason?: string | null;
   recordedByName: string;
   verifiedByName: string | null;
   createdAt: string;
@@ -324,7 +389,10 @@ export interface CommissionRecord {
   advisorName: string;
   salePriceUsd: string;
   amountUsd: string;
-  status: "Proyectada" | "Aprobada para pago" | "Pagada";
+  status: "Proyectada" | "Aprobada para pago" | "Pagada" | "Cancelada";
+  paidAt?: string | null;
+  paymentReference?: string | null;
+  paidByName?: string | null;
   updatedAt: string;
 }
 

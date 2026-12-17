@@ -65,7 +65,10 @@ export function calcVehicleFinancials(
   vehicle: Vehicle,
   expenses: VehicleExpense[]
 ) {
-  const acquisition = toDecimal(vehicle.acquisitionCostUsd);
+  const isConsignment = vehicle.ownershipType === "En consignación";
+  const acquisition = isConsignment
+    ? toDecimal(vehicle.consignorPayoutUsd ?? vehicle.acquisitionCostUsd)
+    : toDecimal(vehicle.acquisitionCostUsd);
   let pdiSum = new Decimal(0);
   let legalOpsSum = new Decimal(0);
 
@@ -92,6 +95,10 @@ export function calcVehicleFinancials(
 
   return {
     acquisitionCostUsd: round2(acquisition),
+    baseCostLabel: isConsignment
+      ? ("Liquidación al propietario" as const)
+      : ("Costo de compra" as const),
+    isConsignment,
     pdiExpensesUsd: round2(pdiSum),
     legalAndOpsExpensesUsd: round2(legalOpsSum),
     totalRealCostUsd: round2(totalRealCost),

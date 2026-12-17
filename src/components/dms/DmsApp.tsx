@@ -3,9 +3,11 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { AlertCircle, CheckCircle2, X } from "lucide-react";
 import { NativeDialog } from "@/components/NativeDialog";
+import { formatUsd } from "@/lib/dms/money";
 import { visibleModulesForRole } from "@/lib/dms/rbac";
 import { dmsRepository } from "@/lib/dms/repository";
 import {
+  evaluateDeliveryGate,
   getAgingAlertLevel,
   getLeadInactivityHours,
   getPatioAgeDays,
@@ -31,15 +33,32 @@ import { QuoterView } from "./QuoterView";
 export interface ModulePreset {
   crmView?: "lista" | "tablero";
   crmQuick?: "hoy" | "sin_respuesta" | "todos";
+  focusLeadId?: string;
   inventoryTab?: "activos" | "entregados";
   inventoryAgingOnly?: boolean;
+  focusVehicleId?: string;
   financeTab?:
     | "installments"
     | "paid_installments"
     | "payments"
     | "commissions"
     | "policy";
+  installmentStatus?: "all" | "Vencida" | "Por vencer" | "Al día";
   deliveryTab?: "activa" | "entregados";
+  focusOperationId?: string;
+  focusPrepVehicleId?: string;
+}
+
+export interface RoleAlertItem {
+  id: string;
+  severity: "high" | "medium" | "info";
+  badge: string;
+  title: string;
+  subtitle: string;
+  module: DmsModule;
+  preset?: ModulePreset;
+  quoterVehicleId?: string;
+  quoterLeadId?: string | null;
 }
 
 interface ToastState {
@@ -87,67 +106,207 @@ export function DmsApp() {
     setToast({ id: Date.now(), message, isErr });
   };
 
-  const alertCount = useMemo(() => {
-    let count = 0;
+  const roleAlerts = useMemo<RoleAlertItem[]>(() => {
+    const items: RoleAlertItem[] = [];
+    const opById = new Map(state.operations.map((o) => [o.id, o]));
+    const vehById = new Map(state.vehicles.map((v) => [v.id, v]));
 
-    for (const lead of state.leads) {
-      if (lead.stage === "Cerrado Ganado" || lead.stage === "Perdido") {
-        continue;
+    if (role === "owner" || role === "manager" || role === "sales") {
+      for (const lead of state.leads) {
+        if (lead.stage === "Cerrado Ganado" || lead.stage === "Perdido") {
+          continue;
+        }
+        if (
+          role === "sales" &&
+          currentUser.advisorId &&
+          lead.advisorId !== currentUser.advisorId
+        ) {
+          continue;
+        }
+        const hours = getLeadInactivityHours(lead, state.referenceNowIso);
+        if (hours >= 24) {
+          const veh = lead.interestedVehicleId
+            ? vehById.get(lead.interestedVehicleId)
+            : undefined;
+          items.push({
+            id: `al-lead-${lead.id}`,
+            severity: hours >= 36 ? "high" : "medium",
+            badge: `Hace ${hours}h`,
+            title: `${lead.customerName} sin respuesta`,
+            subtitle: veh ? `${veh.brand} ${veh.model} · ${lead.stage}` : lead.stage,
+            module: "crm",
+            preset: {
+              crmView: "lista",
+              crmQuick: "sin_respuesta",
+              focusLeadId: lead.id,
+            },
+          });
+        }
       }
-      if (
-        role === "sales" &&
-        currentUser.advisorId &&
-        lead.advisorId !== currentUser.advisorId
-      ) {
-        continue;
+    }
+
+    if (role === "owner" || role === "manager") {
+      for (const req of state.discountRequests) {
+        if (req.status !== "Pendiente") continue;
+        const veh = vehById.get(req.vehicleId);
+        items.push({
+          id: `al-dsc-${req.id}`,
+          severity: "medium",
+          badge: `-${req.requestedPct}%`,
+          title: `Descuento solicitado por ${req.advisorName}`,
+          subtitle: veh
+            ? `${veh.brand} ${veh.model} (${veh.stockCode}) · ${formatUsd(req.requestedPriceUsd)}`
+            : formatUsd(req.requestedPriceUsd),
+          module: "dashboard",
+        });
       }
-      if (
-        (role === "owner" || role === "manager" || role === "sales") &&
-        getLeadInactivityHours(lead, state.referenceNowIso) >= 24
-      ) {
-        count += 1;
+    }
+
+    if (role === "sales" && currentUser.advisorId) {
+      for (const req of state.discountRequests) {
+        if (
+          req.status === "Aprobada" &&
+          req.advisorId === currentUser.advisorId
+        ) {
+          const veh = vehById.get(req.vehicleId);
+          if (
+            veh &&
+            (veh.status === "Disponible" || veh.status === "Reservado")
+          ) {
+            items.push({
+              id: `al-dsc-ok-${req.id}`,
+              severity: "info",
+              badge: `-${req.requestedPct}% aprobado`,
+              title: `Descuento aprobado para ${veh.brand} ${veh.model}`,
+              subtitle: `Toca para aplicarlo directo en el cotizador`,
+              module: "quoter",
+              quoterVehicleId: veh.id,
+              quoterLeadId: req.leadId,
+            });
+          }
+        }
+      }
+    }
+
+    if (role === "owner" || role === "manager" || role === "finance") {
+      for (const pay of state.payments) {
+        if (pay.status !== "Pendiente de Verificación") continue;
+        const op = opById.get(pay.operationId);
+        if (op?.cancelledAt) continue;
+        const isBank = pay.kind === "desembolso_bancario";
+        items.push({
+          id: `al-pay-${pay.id}`,
+          severity: isBank ? "medium" : "high",
+          badge: isBank ? "Banco" : "Por confirmar",
+          title: isBank
+            ? `Desembolso ${pay.bankEntityName ?? "bancario"} pendiente`
+            : `Pago por confirmar: ${op?.customerName ?? pay.operationId}`,
+          subtitle: `${formatUsd(pay.amountUsd)} · ${pay.method}`,
+          module: "finance",
+          preset: { financeTab: "payments" },
+        });
+      }
+
+      for (const ins of state.installments) {
+        if (ins.status !== "Vencida") continue;
+        const op = opById.get(ins.operationId);
+        if (op?.cancelledAt) continue;
+        items.push({
+          id: `al-ins-${ins.id}`,
+          severity: "high",
+          badge: "Vencida",
+          title: `Cuota #${ins.number} vencida — ${op?.customerName ?? ins.operationId}`,
+          subtitle: `${formatUsd(ins.amountUsd)} · Venció ${ins.dueDate}`,
+          module: "finance",
+          preset: { financeTab: "installments", installmentStatus: "Vencida" },
+        });
       }
     }
 
     if (role === "owner" || role === "manager" || role === "pdi") {
       for (const v of state.vehicles) {
         const age = getPatioAgeDays(v, state.referenceNowIso);
-        if (getAgingAlertLevel(v, age) !== "none") {
-          count += 1;
+        const level = getAgingAlertLevel(v, age);
+        if (level !== "none") {
+          items.push({
+            id: `al-age-${v.id}`,
+            severity: level === "red" ? "high" : "medium",
+            badge: `${age} días`,
+            title: `${v.brand} ${v.model} (${v.stockCode})`,
+            subtitle:
+              level === "red"
+                ? "Prioridad urgente: más de 60 días en patio"
+                : "Atención comercial: más de 45 días en patio",
+            module: "inventory",
+            preset: {
+              inventoryTab: "activos",
+              inventoryAgingOnly: true,
+              focusVehicleId: v.id,
+            },
+          });
         }
       }
     }
 
-    if (role === "owner" || role === "manager") {
-      count += state.discountRequests.filter(
-        (d) => d.status === "Pendiente"
-      ).length;
-    }
-
-    if (role === "owner" || role === "manager" || role === "finance") {
-      count += state.installments.filter((i) => i.status === "Vencida").length;
-      count += state.payments.filter(
-        (p) => p.status === "Pendiente de Verificación"
-      ).length;
+    if (role === "pdi") {
+      for (const pdi of state.pdiChecklists) {
+        if (pdi.approved) continue;
+        const veh = vehById.get(pdi.vehicleId);
+        if (!veh || veh.status === "Entregado" || veh.status === "Disponible") {
+          continue;
+        }
+        items.push({
+          id: `al-pdi-${veh.id}`,
+          severity: "medium",
+          badge: "Taller",
+          title: `Revisión pendiente: ${veh.brand} ${veh.model}`,
+          subtitle: `${veh.stockCode} · ${veh.location}`,
+          module: "delivery",
+          preset: pdi.operationId
+            ? { deliveryTab: "activa", focusOperationId: pdi.operationId }
+            : { deliveryTab: "activa", focusPrepVehicleId: veh.id },
+        });
+      }
     }
 
     if (role === "legal") {
-      count += state.vehicles.filter(
-        (v) => v.status === "Vendido (En Trámite)"
-      ).length;
+      for (const op of state.operations) {
+        if (op.deliveredAt || op.cancelledAt) continue;
+        const veh = vehById.get(op.vehicleId);
+        if (!veh || veh.status !== "Vendido (En Trámite)") continue;
+        const pdi = state.pdiChecklists.find((p) => p.vehicleId === veh.id);
+        const legal = state.legalDossiers.find((l) => l.operationId === op.id);
+        const gate = evaluateDeliveryGate(op, state.payments, pdi, legal);
+        items.push({
+          id: `al-leg-${op.id}`,
+          severity: gate.canDeliver ? "info" : "medium",
+          badge: gate.canDeliver ? "Listo" : `${gate.legalCompletedCount}/5 docs`,
+          title: `${op.customerName} · ${veh.brand} ${veh.model}`,
+          subtitle: gate.canDeliver
+            ? "Todo aprobado para emitir Acta de Entrega"
+            : `Trámites pendientes (${op.id})`,
+          module: "delivery",
+          preset: { deliveryTab: "activa", focusOperationId: op.id },
+        });
+      }
     }
 
-    return count;
+    return items;
   }, [
     currentUser.advisorId,
     role,
     state.discountRequests,
     state.installments,
     state.leads,
+    state.legalDossiers,
+    state.operations,
     state.payments,
+    state.pdiChecklists,
     state.referenceNowIso,
     state.vehicles,
   ]);
+
+  const alertCount = roleAlerts.length;
 
   const handleRoleChange = (nextRole: UserRole) => {
     setRole(nextRole);
@@ -170,6 +329,17 @@ export function DmsApp() {
       setModulePreset(null);
     }
     setSelectedModule(mod);
+  };
+
+  const handleSelectAlert = (item: RoleAlertItem) => {
+    if (item.quoterVehicleId) {
+      setPreselectedVehicleId(item.quoterVehicleId);
+      setPreselectedLeadId(item.quoterLeadId ?? null);
+      setModulePreset(null);
+      setSelectedModule("quoter");
+      return;
+    }
+    handleModuleChange(item.module, item.preset);
   };
 
   const handleGoToQuoterFromInventory = (vehicleId: string) => {
@@ -227,6 +397,8 @@ export function DmsApp() {
         activeModule={activeModule}
         onModuleChange={(m) => handleModuleChange(m)}
         alertCount={alertCount}
+        alerts={roleAlerts}
+        onSelectAlert={handleSelectAlert}
         onUpdateExchangeRate={handleUpdateExchangeRate}
         onResetExampleData={() => setConfirmResetOpen(true)}
       >
@@ -235,6 +407,7 @@ export function DmsApp() {
             state={state}
             currentUser={currentUser}
             onNavigate={handleModuleChange}
+            onGoToQuoter={handleGoToQuoterFromInventory}
             onNotify={notify}
           />
         )}

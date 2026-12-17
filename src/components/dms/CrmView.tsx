@@ -26,6 +26,7 @@ import {
   createLeadService,
   moveLeadStageService,
   reassignLeadService,
+  updateLeadInterestedVehicleService,
 } from "@/lib/dms/service";
 import {
   LEAD_STAGE_BADGE,
@@ -85,7 +86,9 @@ export function CrmView({
   const [pagina, setPagina] = useState(1);
   const [mobileBatches, setMobileBatches] = useState(1);
   const [stageBatches, setStageBatches] = useState<Record<string, number>>({});
-  const [selectedLeadId, setSelectedLeadId] = useState<string | null>(null);
+  const [selectedLeadId, setSelectedLeadId] = useState<string | null>(
+    initialPreset?.focusLeadId ?? null
+  );
   const listTopRef = useRef<HTMLElement>(null);
 
   const [lossTargetLeadId, setLossTargetLeadId] = useState<string | null>(null);
@@ -718,9 +721,13 @@ export function CrmView({
                         className="hover:bg-slate-50/70 transition-colors"
                       >
                         <td className="px-4 py-3.5">
-                          <div className="font-bold text-slate-900">
+                          <button
+                            type="button"
+                            onClick={() => setSelectedLeadId(lead.id)}
+                            className="text-left font-bold text-slate-900 hover:underline"
+                          >
                             {lead.customerName}
-                          </div>
+                          </button>
                           <div className="text-[11px] text-slate-500">
                             {lead.phone} · {lead.source}
                           </div>
@@ -846,53 +853,122 @@ export function CrmView({
       >
         {selectedLead && (
           <div className="space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3.5">
-              {canReassignLeads(currentUser.role) ? (
-                <label className="text-xs w-full sm:w-auto">
+              <div className="grid gap-3 sm:grid-cols-2 rounded-xl border border-slate-200 bg-slate-50 p-3.5">
+                <label className="text-xs">
                   <span className="block font-semibold text-slate-600">
-                    Vendedor responsable
+                    Etapa actual
                   </span>
                   <select
-                    value={selectedLead.advisorId}
+                    value={selectedLead.stage}
+                    onChange={(e) =>
+                      handleStageAttempt(
+                        selectedLead.id,
+                        e.target.value as LeadStage
+                      )
+                    }
+                    className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-300 bg-white px-3 text-xs font-semibold"
+                  >
+                    {LEAD_STAGES.map((st) => (
+                      <option key={st} value={st}>
+                        {st}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <label className="text-xs">
+                  <span className="block font-semibold text-slate-600">
+                    Vehículo de interés
+                  </span>
+                  <select
+                    value={selectedLead.interestedVehicleId ?? ""}
                     onChange={(e) => {
                       try {
-                        reassignLeadService(
+                        updateLeadInterestedVehicleService(
                           currentUser,
                           selectedLead.id,
-                          e.target.value
+                          e.target.value || null
                         );
-                        onNotify("Cliente reasignado a otro vendedor.");
+                        onNotify("Vehículo de interés actualizado.");
                       } catch (err) {
                         onNotify(
                           err instanceof Error
                             ? err.message
-                            : "Error al reasignar",
+                            : "No se pudo actualizar.",
                           true
                         );
                       }
                     }}
                     className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-300 bg-white px-3 text-xs font-semibold"
                   >
-                    {ADVISORS.map((a) => (
-                      <option key={a.id} value={a.id}>
-                        {a.name}
-                      </option>
-                    ))}
+                    <option value="">Por definir</option>
+                    {state.vehicles
+                      .filter((v) => v.status !== "Entregado")
+                      .map((v) => (
+                        <option key={v.id} value={v.id}>
+                          {v.brand} {v.model} ({v.stockCode})
+                        </option>
+                      ))}
                   </select>
                 </label>
-              ) : (
-                <div className="text-xs">
-                  <span className="text-slate-500">Etapa actual:</span>{" "}
-                  <strong>{selectedLead.stage}</strong>
+              </div>
+
+              {selectedLead.stage === "Perdido" && selectedLead.lossReason && (
+                <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs font-semibold text-rose-800">
+                  Motivo de cierre perdido: {selectedLead.lossReason}
                 </div>
               )}
 
-              <span
-                className={`rounded-full border px-2.5 py-1 text-[11px] font-semibold ${LEAD_STAGE_BADGE[selectedLead.stage]}`}
-              >
-                {selectedLead.stage}
-              </span>
-            </div>
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3.5">
+                {canReassignLeads(currentUser.role) ? (
+                  <label className="text-xs w-full sm:w-auto">
+                    <span className="block font-semibold text-slate-600">
+                      Vendedor responsable
+                    </span>
+                    <select
+                      value={selectedLead.advisorId}
+                      onChange={(e) => {
+                        try {
+                          reassignLeadService(
+                            currentUser,
+                            selectedLead.id,
+                            e.target.value
+                          );
+                          onNotify("Cliente reasignado a otro vendedor.");
+                        } catch (err) {
+                          onNotify(
+                            err instanceof Error
+                              ? err.message
+                              : "Error al reasignar",
+                            true
+                          );
+                        }
+                      }}
+                      className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-300 bg-white px-3 text-xs font-semibold"
+                    >
+                      {ADVISORS.map((a) => (
+                        <option key={a.id} value={a.id}>
+                          {a.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                ) : (
+                  <div className="text-xs">
+                    <span className="text-slate-500">Vendedor asignado:</span>{" "}
+                    <strong>
+                      {ADVISORS.find((a) => a.id === selectedLead.advisorId)
+                        ?.name ?? currentUser.name}
+                    </strong>
+                  </div>
+                )}
+
+                <span
+                  className={`rounded-full border px-2.5 py-1 text-[11px] font-semibold ${LEAD_STAGE_BADGE[selectedLead.stage]}`}
+                >
+                  {selectedLead.stage}
+                </span>
+              </div>
 
             <form
               onSubmit={handleAddInteraction}

@@ -62,12 +62,15 @@ export interface FiltrosVehiculos {
   soloEnvejecidos?: boolean;
 }
 
-export function consultarVehiculos(
+export function filtrarVehiculos(
   state: DmsState,
   actor: UserProfile,
-  entrada: ConsultaPaginadaEntrada<FiltrosVehiculos>
-): ConsultaPaginadaSalida<RoleProjectedVehicle> {
-  const { busqueda = "", filtros, pagina, limitePorPagina, ordenarPor } = entrada;
+  entrada: Pick<
+    ConsultaPaginadaEntrada<FiltrosVehiculos>,
+    "busqueda" | "filtros" | "ordenarPor"
+  >
+): RoleProjectedVehicle[] {
+  const { busqueda = "", filtros, ordenarPor } = entrada;
   const pestana = filtros?.pestana ?? "activos";
   const estado = filtros?.estado ?? "Todos";
   const carroceria = filtros?.carroceria ?? "Todas";
@@ -108,7 +111,16 @@ export function consultarVehiculos(
     );
   }
 
-  return paginarLista(projected, pagina, limitePorPagina);
+  return projected;
+}
+
+export function consultarVehiculos(
+  state: DmsState,
+  actor: UserProfile,
+  entrada: ConsultaPaginadaEntrada<FiltrosVehiculos>
+): ConsultaPaginadaSalida<RoleProjectedVehicle> {
+  const projected = filtrarVehiculos(state, actor, entrada);
+  return paginarLista(projected, entrada.pagina, entrada.limitePorPagina);
 }
 
 export interface FiltrosClientesLista {
@@ -231,11 +243,12 @@ export function consultarCuotas(
 
   const filtered = state.installments
     .filter((ins) => {
+      const op = opById.get(ins.operationId);
+      if (op?.cancelledAt) return false;
       if (pestana === "activas" && ins.status === "Pagada") return false;
       if (pestana === "pagadas" && ins.status !== "Pagada") return false;
       if (estado !== "all" && ins.status !== estado) return false;
       if (!q) return true;
-      const op = opById.get(ins.operationId);
       return `${ins.operationId} ${op?.customerName ?? ""} ${op?.customerPhone ?? ""}`
         .toLowerCase()
         .includes(q);
@@ -266,11 +279,11 @@ export interface FiltrosPagos {
   hasta?: string;
 }
 
-export function consultarPagos(
+export function filtrarPagos(
   state: DmsState,
-  entrada: ConsultaPaginadaEntrada<FiltrosPagos>
-): ConsultaPaginadaSalida<PaymentRecord> {
-  const { busqueda = "", filtros, pagina, limitePorPagina } = entrada;
+  entrada: Pick<ConsultaPaginadaEntrada<FiltrosPagos>, "busqueda" | "filtros">
+): PaymentRecord[] {
+  const { busqueda = "", filtros } = entrada;
   const periodo = filtros?.periodo ?? "todos";
   const desde = filtros?.desde ?? "";
   const hasta = filtros?.hasta ?? "";
@@ -280,7 +293,7 @@ export function consultarPagos(
   const refDateStr = state.referenceNowIso.slice(0, 10);
   const refMs = Date.parse(`${refDateStr}T23:59:59.999Z`);
 
-  const filtered = state.payments
+  return state.payments
     .filter((p) => {
       const pDate = p.createdAt.slice(0, 10);
       const pMs = Date.parse(p.createdAt);
@@ -288,7 +301,11 @@ export function consultarPagos(
       if (periodo === "hoy") {
         // Incluye fecha de referencia actual y pagos creados en tiempo real >= fecha de referencia
         if (pDate < refDateStr) return false;
-      } else if (periodo === "semana" && Number.isFinite(refMs) && Number.isFinite(pMs)) {
+      } else if (
+        periodo === "semana" &&
+        Number.isFinite(refMs) &&
+        Number.isFinite(pMs)
+      ) {
         const diffDays = (refMs - pMs) / (1000 * 60 * 60 * 24);
         if (diffDays > 7) return false;
       } else if (periodo === "mes") {
@@ -300,13 +317,19 @@ export function consultarPagos(
 
       if (!q) return true;
       const op = opById.get(p.operationId);
-      return `${p.id} ${p.concept} ${p.reference} ${p.method} ${op?.customerName ?? ""}`
+      return `${p.id} ${p.concept} ${p.reference} ${p.method} ${p.bankEntityName ?? ""} ${op?.customerName ?? ""}`
         .toLowerCase()
         .includes(q);
     })
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+}
 
-  return paginarLista(filtered, pagina, limitePorPagina);
+export function consultarPagos(
+  state: DmsState,
+  entrada: ConsultaPaginadaEntrada<FiltrosPagos>
+): ConsultaPaginadaSalida<PaymentRecord> {
+  const filtered = filtrarPagos(state, entrada);
+  return paginarLista(filtered, entrada.pagina, entrada.limitePorPagina);
 }
 
 export function consultarEntregasEntregadas(
@@ -319,7 +342,7 @@ export function consultarEntregasEntregadas(
 
   const filtered = state.operations
     .filter((op) => {
-      if (!op.deliveredAt) return false;
+      if (!op.deliveredAt || op.cancelledAt) return false;
       if (!q) return true;
       const veh = vehById.get(op.vehicleId);
       return `${op.id} ${op.customerName} ${op.customerDoc} ${veh?.brand ?? ""} ${veh?.model ?? ""} ${veh?.stockCode ?? ""} ${veh?.vin ?? ""}`

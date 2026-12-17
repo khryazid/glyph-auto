@@ -5,8 +5,10 @@ import {
   AlertTriangle,
   BadgeCheck,
   Banknote,
+  Building2,
   CalendarClock,
   Check,
+  Download,
   MessageCircle,
   Percent,
   Plus,
@@ -15,20 +17,24 @@ import {
   ShieldCheck,
   X,
 } from "lucide-react";
+import Decimal from "decimal.js";
 import { HorizontalScrollStrip } from "@/components/HorizontalScrollStrip";
 import { ListPaginationBar } from "@/components/ListPaginationBar";
 import { NativeDialog } from "@/components/NativeDialog";
+import { exportPaymentsToCsv } from "@/lib/dms/csv";
 import { pluralize } from "@/lib/dms/format";
 import {
   convertLocalToUsd,
   formatLocal,
   formatUsd,
+  round2,
   toDecimal,
   usdToLocal,
 } from "@/lib/dms/money";
 import {
   consultarCuotas,
   consultarPagos,
+  filtrarPagos,
   type PeriodoPagos,
 } from "@/lib/dms/queries";
 import {
@@ -37,6 +43,7 @@ import {
   canVerifyPayments,
 } from "@/lib/dms/rbac";
 import {
+  markCommissionPaidService,
   recordPaymentService,
   updatePricingPolicyService,
   verifyPaymentService,
@@ -50,6 +57,7 @@ import {
 import type {
   DmsState,
   InstallmentStatus,
+  PaymentRecord,
   PricingPolicy,
   UserProfile,
 } from "@/lib/dms/types";
@@ -87,7 +95,7 @@ export function FinanceView({
   // Filtros y paginación de cuotas por cobrar
   const [installmentFilter, setInstallmentFilter] = useState<
     "all" | "Vencida" | "Por vencer" | "Al día"
-  >("all");
+  >(initialPreset?.installmentStatus ?? "all");
   const [cuotasSearch, setCuotasSearch] = useState("");
   const [cuotasPage, setCuotasPage] = useState(1);
   const [cuotasMobileBatches, setCuotasMobileBatches] = useState(1);
@@ -110,7 +118,7 @@ export function FinanceView({
   // Modal registrar pago
   const [payOpen, setPayOpen] = useState(false);
   const [payOperationId, setPayOperationId] = useState<string>(
-    state.operations[0]?.id ?? ""
+    state.operations.find((o) => !o.cancelledAt)?.id ?? ""
   );
   const [payInstallmentId, setPayInstallmentId] = useState<string | null>(null);
   const [payConcept, setPayConcept] = useState("Abono / Cuota mensual");
@@ -119,6 +127,21 @@ export function FinanceView({
   const [payMethod, setPayMethod] = useState("Transferencia Bancaria");
   const [payReference, setPayReference] = useState("");
   const [payAutoVerify, setPayAutoVerify] = useState(true);
+
+  // Modal rechazar pago (motivo obligatorio) & confirmar desembolso
+  const [rejectTargetPay, setRejectTargetPay] =
+    useState<PaymentRecord | null>(null);
+  const [rejectReason, setRejectReason] = useState("");
+  const [confirmBankTarget, setConfirmBankTarget] =
+    useState<PaymentRecord | null>(null);
+  const [confirmBankRef, setConfirmBankRef] = useState("");
+
+  // Modal pagar comisión aprobada
+  const [payCommTargetId, setPayCommTargetId] = useState<string | null>(null);
+  const [payCommDate, setPayCommDate] = useState(() =>
+    new Date().toISOString().slice(0, 10)
+  );
+  const [payCommRef, setPayCommRef] = useState("");
 
   const [policyForm, setPolicyForm] = useState<PricingPolicy>(() => ({
     ...state.policy,
@@ -132,6 +155,11 @@ export function FinanceView({
   const canRecord = canRecordPayments(currentUser.role);
   const canEditPolicy = canManagePricingPolicy(currentUser.role);
 
+  const activeOperations = useMemo(
+    () => state.operations.filter((o) => !o.cancelledAt),
+    [state.operations]
+  );
+
   const opById = useMemo(
     () => new Map(state.operations.map((o) => [o.id, o])),
     [state.operations]
@@ -141,10 +169,35 @@ export function FinanceView({
     [state.vehicles]
   );
 
-  const pendingPayments = useMemo(
+  const pendingClientPayments = useMemo(
     () =>
-      state.payments.filter((p) => p.status === "Pendiente de Verificación"),
-    [state.payments]
+      state.payments.filter((p) => {
+        const op = opById.get(p.operationId);
+        return (
+          !op?.cancelledAt &&
+          p.status === "Pendiente de Verificación" &&
+          p.kind !== "desembolso_bancario"
+        );
+      }),
+    [opById, state.payments]
+  );
+
+  const pendingBankDisbursements = useMemo(
+    () =>
+      state.payments.filter((p) => {
+        const op = opById.get(p.operationId);
+        return (
+          !op?.cancelledAt &&
+          p.status === "Pendiente de Verificación" &&
+          p.kind === "desembolso_bancario"
+        );
+      }),
+    [opById, state.payments]
+  );
+
+  const pendingPayments = useMemo(
+    () => [...pendingBankDisbursements, ...pendingClientPayments],
+    [pendingBankDisbursements, pendingClientPayments]
   );
 
   const metrics = useMemo(() => {
@@ -154,13 +207,17 @@ export function FinanceView({
       if (p.status === "Verificado") {
         verifiedTotalUsd = verifiedTotalUsd.plus(toDecimal(p.amountUsd));
       } else if (p.status === "Pendiente de Verificación") {
-        pendingTotalUsd = pendingTotalUsd.plus(toDecimal(p.amountUsd));
+        const op = opById.get(p.operationId);
+        if (!op?.cancelledAt) {
+          pendingTotalUsd = pendingTotalUsd.plus(toDecimal(p.amountUsd));
+        }
       }
     }
 
-    const overdueInstallments = state.installments.filter(
-      (i) => i.status === "Vencida"
-    );
+    const overdueInstallments = state.installments.filter((i) => {
+      const op = opById.get(i.operationId);
+      return !op?.cancelledAt && i.status === "Vencida";
+    });
     const overdueUsd = overdueInstallments.reduce(
       (acc, i) => acc.plus(toDecimal(i.amountUsd).minus(toDecimal(i.paidUsd))),
       toDecimal(0)
@@ -183,6 +240,7 @@ export function FinanceView({
       approvedCommUsd: approvedCommUsd.toFixed(2),
     };
   }, [
+    opById,
     pendingPayments.length,
     state.commissions,
     state.installments,
@@ -190,12 +248,25 @@ export function FinanceView({
   ]);
 
   const activeInstallmentsCount = useMemo(
-    () => state.installments.filter((i) => i.status !== "Pagada").length,
-    [state.installments]
+    () =>
+      state.installments.filter((i) => {
+        const op = opById.get(i.operationId);
+        return !op?.cancelledAt && i.status !== "Pagada";
+      }).length,
+    [opById, state.installments]
   );
   const paidInstallmentsCount = useMemo(
-    () => state.installments.filter((i) => i.status === "Pagada").length,
-    [state.installments]
+    () =>
+      state.installments.filter((i) => {
+        const op = opById.get(i.operationId);
+        return !op?.cancelledAt && i.status === "Pagada";
+      }).length,
+    [opById, state.installments]
+  );
+
+  const visibleCommissions = useMemo(
+    () => state.commissions.filter((c) => c.status !== "Cancelada"),
+    [state.commissions]
   );
 
   // Consultas paginadas
@@ -249,6 +320,19 @@ export function FinanceView({
     [state, paidSearch, paidMobileBatches]
   );
 
+  const filteredPaymentsAll = useMemo(
+    () =>
+      filtrarPagos(state, {
+        busqueda: paySearch,
+        filtros: {
+          periodo: payPeriod,
+          desde: payDesde,
+          hasta: payHasta,
+        },
+      }),
+    [state, paySearch, payPeriod, payDesde, payHasta]
+  );
+
   const pagosDesktop = useMemo(
     () =>
       consultarPagos(state, {
@@ -279,6 +363,56 @@ export function FinanceView({
     [state, paySearch, payPeriod, payDesde, payHasta, payMobileBatches]
   );
 
+  const cashReconciliation = useMemo(() => {
+    let cashUsd = new Decimal(0);
+    let transferZelleUsd = new Decimal(0);
+    let localBs = new Decimal(0);
+    let localEqUsd = new Decimal(0);
+
+    for (const p of filteredPaymentsAll) {
+      if (p.status !== "Verificado") continue;
+      if (p.currency === "LOCAL") {
+        localBs = localBs.plus(toDecimal(p.amountOriginal));
+        localEqUsd = localEqUsd.plus(toDecimal(p.amountUsd));
+      } else if (p.method.toLowerCase().includes("efectivo")) {
+        cashUsd = cashUsd.plus(toDecimal(p.amountUsd));
+      } else {
+        transferZelleUsd = transferZelleUsd.plus(toDecimal(p.amountUsd));
+      }
+    }
+
+    const totalUsd = cashUsd.plus(transferZelleUsd).plus(localEqUsd);
+    return {
+      cashUsd: round2(cashUsd),
+      transferZelleUsd: round2(transferZelleUsd),
+      localBs: round2(localBs),
+      localEqUsd: round2(localEqUsd),
+      totalUsd: round2(totalUsd),
+    };
+  }, [filteredPaymentsAll]);
+
+  const opBalanceSummary = useMemo(() => {
+    const op = opById.get(payOperationId);
+    if (!op) return null;
+    const req = toDecimal(op.requiredInitialOrCashUsd);
+    let confirmed = new Decimal(0);
+    let pending = new Decimal(0);
+    for (const p of state.payments) {
+      if (p.operationId !== op.id) continue;
+      if (p.status === "Verificado") confirmed = confirmed.plus(toDecimal(p.amountUsd));
+      if (p.status === "Pendiente de Verificación") {
+        pending = pending.plus(toDecimal(p.amountUsd));
+      }
+    }
+    const remaining = Decimal.max(0, req.minus(confirmed));
+    return {
+      requiredUsd: round2(req),
+      confirmedUsd: round2(confirmed),
+      pendingUsd: round2(pending),
+      remainingUsd: round2(remaining),
+    };
+  }, [opById, payOperationId, state.payments]);
+
   const previewConverted = useMemo(
     () =>
       convertLocalToUsd(
@@ -295,7 +429,9 @@ export function FinanceView({
     concept?: string;
     amountUsd?: string;
   }) => {
-    setPayOperationId(opts?.operationId ?? state.operations[0]?.id ?? "");
+    const targetOpId =
+      opts?.operationId ?? activeOperations[0]?.id ?? state.operations[0]?.id ?? "";
+    setPayOperationId(targetOpId);
     setPayInstallmentId(opts?.installmentId ?? null);
     setPayConcept(opts?.concept ?? "Abono a venta");
     setPayCurrency("USD");
@@ -306,20 +442,70 @@ export function FinanceView({
     setPayOpen(true);
   };
 
-  const handleVerifyPayment = (paymentId: string, approved: boolean) => {
+  const handleConfirmPayment = (
+    paymentId: string,
+    referenceOverride?: string
+  ) => {
     try {
-      verifyPaymentService(currentUser, paymentId, approved);
-      onNotify(
-        approved
-          ? "Pago confirmado y reflejado en la cuenta del cliente."
-          : "Pago marcado como rechazado."
-      );
+      verifyPaymentService(currentUser, paymentId, true, { referenceOverride });
+      onNotify("Pago confirmado y reflejado en la cuenta del cliente.");
     } catch (err) {
       onNotify(
         err instanceof Error ? err.message : "No tienes permiso.",
         true
       );
     }
+  };
+
+  const handleRejectPaymentSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!rejectTargetPay) return;
+    try {
+      verifyPaymentService(currentUser, rejectTargetPay.id, false, {
+        rejectionReason: rejectReason,
+      });
+      setRejectTargetPay(null);
+      setRejectReason("");
+      onNotify("Pago rechazado y motivo registrado en el Historial.");
+    } catch (err) {
+      onNotify(
+        err instanceof Error ? err.message : "Indica un motivo válido.",
+        true
+      );
+    }
+  };
+
+  const handleConfirmBankSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!confirmBankTarget) return;
+    handleConfirmPayment(confirmBankTarget.id, confirmBankRef);
+    setConfirmBankTarget(null);
+    setConfirmBankRef("");
+  };
+
+  const handlePayCommissionSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!payCommTargetId) return;
+    try {
+      markCommissionPaidService(currentUser, {
+        commissionId: payCommTargetId,
+        paidDate: payCommDate,
+        paymentReference: payCommRef,
+      });
+      setPayCommTargetId(null);
+      setPayCommRef("");
+      onNotify("Comisión marcada como Pagada (visible para el vendedor).");
+    } catch (err) {
+      onNotify(
+        err instanceof Error ? err.message : "Error al pagar comisión.",
+        true
+      );
+    }
+  };
+
+  const handleExportPaymentsCsv = () => {
+    exportPaymentsToCsv(filteredPaymentsAll, state);
+    onNotify(`Archivo CSV descargado (${filteredPaymentsAll.length} pagos).`);
   };
 
   const handleSubmitPayment = (e: React.FormEvent) => {
@@ -436,7 +622,7 @@ export function FinanceView({
             <span>Pagos confirmados</span>
             <BadgeCheck className="h-4 w-4 shrink-0 text-emerald-600" />
           </div>
-          <p className="mt-1.5 font-display text-lg sm:text-2xl font-bold leading-tight text-slate-900 tabular-nums break-words">
+          <p className="mt-1.5 font-display text-base sm:text-xl xl:text-[22px] font-bold leading-tight text-slate-900 tabular-nums whitespace-nowrap">
             {formatUsd(metrics.verifiedTotalUsd)}
           </p>
           <p className="mt-1 text-[10px] sm:text-xs leading-snug text-slate-500 tabular-nums">
@@ -455,7 +641,7 @@ export function FinanceView({
             <span>Por confirmar en caja</span>
             <Banknote className="h-4 w-4 shrink-0 text-amber-600" />
           </div>
-          <p className="mt-1.5 font-display text-lg sm:text-2xl font-bold leading-tight text-slate-900 tabular-nums break-words">
+          <p className="mt-1.5 font-display text-base sm:text-xl xl:text-[22px] font-bold leading-tight text-slate-900 tabular-nums whitespace-nowrap">
             {formatUsd(metrics.pendingTotalUsd)}
           </p>
           <p className="mt-1 text-[10px] sm:text-xs leading-snug text-amber-700 tabular-nums">
@@ -476,7 +662,7 @@ export function FinanceView({
               }`}
             />
           </div>
-          <p className="mt-1.5 font-display text-lg sm:text-2xl font-bold leading-tight text-slate-900 tabular-nums break-words">
+          <p className="mt-1.5 font-display text-base sm:text-xl xl:text-[22px] font-bold leading-tight text-slate-900 tabular-nums whitespace-nowrap">
             {formatUsd(metrics.overdueUsd)}
           </p>
           <p
@@ -499,7 +685,7 @@ export function FinanceView({
             <span>Comisiones aprobadas</span>
             <Percent className="h-4 w-4 shrink-0 text-blue-800" />
           </div>
-          <p className="mt-1.5 font-display text-lg sm:text-2xl font-bold leading-tight text-slate-900 tabular-nums break-words">
+          <p className="mt-1.5 font-display text-base sm:text-xl xl:text-[22px] font-bold leading-tight text-slate-900 tabular-nums whitespace-nowrap">
             {formatUsd(metrics.approvedCommUsd)}
           </p>
           <p className="mt-1 text-[10px] sm:text-xs leading-snug text-slate-500 tabular-nums">
@@ -508,13 +694,101 @@ export function FinanceView({
         </div>
       </div>
 
-      {/* Cola de Pagos por Confirmar */}
-      {pendingPayments.length > 0 && (
+      {/* Cola de Desembolsos Bancarios Pendientes */}
+      {pendingBankDisbursements.length > 0 && (
+        <div className="rounded-2xl border border-blue-200 bg-blue-50/70 p-4 space-y-3">
+          <div>
+            <h2 className="flex items-center gap-2 text-sm font-bold text-blue-950">
+              <Building2 className="h-4 w-4 text-blue-700" />
+              Desembolso bancario pendiente ({pendingBankDisbursements.length})
+            </h2>
+            <p className="text-xs text-blue-900">
+              Operaciones aprobadas con banco o financiera: confirma el depósito cuando la entidad transfiera al concesionario.
+            </p>
+          </div>
+
+          <div
+            className={
+              pendingBankDisbursements.length === 1
+                ? "grid grid-cols-1 gap-2.5"
+                : "grid gap-2.5 md:grid-cols-2"
+            }
+          >
+            {pendingBankDisbursements.map((pay) => {
+              const op = opById.get(pay.operationId);
+              const veh = op ? vehicleById.get(op.vehicleId) : undefined;
+              return (
+                <div
+                  key={pay.id}
+                  className="flex flex-col justify-between gap-3 rounded-xl border border-blue-200 bg-white p-3.5 sm:flex-row sm:items-center"
+                >
+                  <div className="min-w-0 space-y-0.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="rounded-full bg-blue-100 px-2 py-0.5 text-[10px] font-bold text-blue-900">
+                        {pay.bankEntityName ?? "Banco / Financiera"}
+                      </span>
+                      <span className="text-xs font-bold text-slate-900">
+                        {op?.customerName ?? pay.operationId}
+                      </span>
+                      {veh && (
+                        <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] text-slate-600">
+                          {veh.stockCode}
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-xs text-slate-600">
+                      {pay.concept} · Ref:{" "}
+                      <span className="font-mono">{pay.reference}</span>
+                    </p>
+                    <p className="text-sm font-bold text-blue-950 tabular-nums">
+                      Por desembolsar: {formatUsd(pay.amountUsd)}
+                    </p>
+                  </div>
+
+                  {canVerify ? (
+                    <div className="flex shrink-0 items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setConfirmBankTarget(pay);
+                          setConfirmBankRef(pay.reference);
+                        }}
+                        className="inline-flex min-h-[40px] items-center gap-1 rounded-xl bg-slate-900 px-3 text-xs font-semibold text-white hover:bg-slate-800"
+                      >
+                        <Check className="h-3.5 w-3.5" />
+                        Confirmar desembolso
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setRejectTargetPay(pay);
+                          setRejectReason("");
+                        }}
+                        className="inline-flex min-h-[40px] items-center gap-1 rounded-xl border border-rose-200 bg-rose-50 px-3 text-xs font-semibold text-rose-700 hover:bg-rose-100"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                        Rechazar
+                      </button>
+                    </div>
+                  ) : (
+                    <span className="rounded-lg bg-slate-100 px-2.5 py-1 text-[11px] font-medium text-slate-500">
+                      Lo confirma Administración
+                    </span>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* Cola de Pagos de Clientes por Confirmar */}
+      {pendingClientPayments.length > 0 && (
         <div className="rounded-2xl border border-amber-200 bg-amber-50/70 p-4 space-y-3">
           <div>
             <h2 className="flex items-center gap-2 text-sm font-bold text-amber-950">
               <ShieldCheck className="h-4 w-4 text-amber-700" />
-              Pagos esperando confirmación ({pendingPayments.length})
+              Pagos esperando confirmación ({pendingClientPayments.length})
             </h2>
             <p className="text-xs text-amber-800">
               No se podrá entregar el vehículo hasta que Administración confirme
@@ -524,12 +798,12 @@ export function FinanceView({
 
           <div
             className={
-              pendingPayments.length === 1
+              pendingClientPayments.length === 1
                 ? "grid grid-cols-1 gap-2.5"
                 : "grid gap-2.5 md:grid-cols-2"
             }
           >
-            {pendingPayments.map((pay) => {
+            {pendingClientPayments.map((pay) => {
               const op = opById.get(pay.operationId);
               const veh = op ? vehicleById.get(op.vehicleId) : undefined;
               return (
@@ -572,7 +846,7 @@ export function FinanceView({
                     <div className="flex shrink-0 items-center gap-2">
                       <button
                         type="button"
-                        onClick={() => handleVerifyPayment(pay.id, true)}
+                        onClick={() => handleConfirmPayment(pay.id)}
                         className="inline-flex min-h-[40px] items-center gap-1 rounded-xl bg-emerald-600 px-3 text-xs font-semibold text-white hover:bg-emerald-700"
                       >
                         <Check className="h-3.5 w-3.5" />
@@ -580,7 +854,10 @@ export function FinanceView({
                       </button>
                       <button
                         type="button"
-                        onClick={() => handleVerifyPayment(pay.id, false)}
+                        onClick={() => {
+                          setRejectTargetPay(pay);
+                          setRejectReason("");
+                        }}
                         className="inline-flex min-h-[40px] items-center gap-1 rounded-xl border border-rose-200 bg-rose-50 px-3 text-xs font-semibold text-rose-700 hover:bg-rose-100"
                       >
                         <X className="h-3.5 w-3.5" />
@@ -622,7 +899,7 @@ export function FinanceView({
             },
             {
               id: "commissions",
-              label: `Comisiones (${state.commissions.length})`,
+              label: `Comisiones (${visibleCommissions.length})`,
             },
             {
               id: "policy",
@@ -774,7 +1051,14 @@ export function FinanceView({
                                 operationId: ins.operationId,
                                 installmentId: ins.id,
                                 concept: `Pago cuota #${ins.number}`,
-                                amountUsd: ins.amountUsd,
+                                amountUsd: round2(
+                                  Decimal.max(
+                                    0,
+                                    toDecimal(ins.amountUsd).minus(
+                                      toDecimal(ins.paidUsd)
+                                    )
+                                  )
+                                ),
                               })
                             }
                             className="min-h-[44px] flex-1 rounded-xl bg-slate-900 text-xs font-semibold text-white"
@@ -883,12 +1167,19 @@ export function FinanceView({
                                       operationId: ins.operationId,
                                       installmentId: ins.id,
                                       concept: `Pago cuota #${ins.number}`,
-                                      amountUsd: ins.amountUsd,
+                                      amountUsd: round2(
+                                        Decimal.max(
+                                          0,
+                                          toDecimal(ins.amountUsd).minus(
+                                            toDecimal(ins.paidUsd)
+                                          )
+                                        )
+                                      ),
                                     })
                                   }
                                   className="min-h-[36px] rounded-lg bg-slate-900 px-3 text-[11px] font-semibold text-white hover:bg-slate-800"
                                 >
-                                  Cobrar
+                                  Cobrar cuota
                                 </button>
                               )}
                               {op?.customerPhone && (
@@ -905,7 +1196,7 @@ export function FinanceView({
                                   className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-100"
                                 >
                                   <MessageCircle className="h-3 w-3" />
-                                  WhatsApp
+                                  Recordar
                                 </a>
                               )}
                             </div>
@@ -1110,6 +1401,20 @@ export function FinanceView({
               </div>
             </div>
 
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">
+              <div className="text-xs font-semibold text-slate-600">
+                Cuadre de pagos confirmados según el filtro actual
+              </div>
+              <button
+                type="button"
+                onClick={handleExportPaymentsCsv}
+                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 text-xs font-semibold text-slate-800 hover:bg-slate-50"
+              >
+                <Download className="h-3.5 w-3.5" />
+                Descargar CSV
+              </button>
+            </div>
+
             {payPeriod === "personalizado" && (
               <div className="flex flex-wrap items-center gap-3 border-t border-slate-100 pt-3 text-xs">
                 <label className="flex items-center gap-2">
@@ -1138,6 +1443,48 @@ export function FinanceView({
                 </label>
               </div>
             )}
+          </div>
+
+          {/* Franja compacta: Cuadre por método de pago */}
+          <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
+            <div className="rounded-xl border border-slate-200/80 bg-white p-3">
+              <div className="text-[11px] font-medium text-slate-500">
+                Efectivo USD
+              </div>
+              <div className="mt-1 text-base font-bold tabular-nums text-slate-900">
+                {formatUsd(cashReconciliation.cashUsd)}
+              </div>
+            </div>
+            <div className="rounded-xl border border-slate-200/80 bg-white p-3">
+              <div className="text-[11px] font-medium text-slate-500">
+                Transferencia USD / Zelle
+              </div>
+              <div className="mt-1 text-base font-bold tabular-nums text-slate-900">
+                {formatUsd(cashReconciliation.transferZelleUsd)}
+              </div>
+            </div>
+            <div className="rounded-xl border border-slate-200/80 bg-white p-3">
+              <div className="text-[11px] font-medium text-slate-500">
+                Transferencia / Pago Móvil Bs
+              </div>
+              <div className="mt-1 text-base font-bold tabular-nums text-slate-900">
+                {formatUsd(cashReconciliation.localEqUsd)}
+              </div>
+              <div className="text-[10px] text-slate-500 tabular-nums">
+                {formatLocal(
+                  cashReconciliation.localBs,
+                  state.policy.localCurrencyLabel
+                )}
+              </div>
+            </div>
+            <div className="rounded-xl border border-slate-900 bg-slate-900 p-3 text-white">
+              <div className="text-[11px] font-medium text-slate-300">
+                Cuadre total confirmado
+              </div>
+              <div className="mt-1 text-base font-bold tabular-nums">
+                {formatUsd(cashReconciliation.totalUsd)}
+              </div>
+            </div>
           </div>
 
           {pagosDesktop.totalRegistros === 0 ? (
@@ -1198,14 +1545,17 @@ export function FinanceView({
                         <div className="flex gap-2 pt-1">
                           <button
                             type="button"
-                            onClick={() => handleVerifyPayment(p.id, true)}
+                            onClick={() => handleConfirmPayment(p.id)}
                             className="min-h-[44px] flex-1 rounded-xl bg-emerald-600 text-xs font-semibold text-white"
                           >
                             Confirmar pago
                           </button>
                           <button
                             type="button"
-                            onClick={() => handleVerifyPayment(p.id, false)}
+                            onClick={() => {
+                              setRejectTargetPay(p);
+                              setRejectReason("");
+                            }}
                             className="min-h-[44px] rounded-xl border border-rose-200 bg-rose-50 px-3 text-xs font-semibold text-rose-700"
                           >
                             Rechazar
@@ -1285,27 +1635,35 @@ export function FinanceView({
                               <div className="inline-flex gap-1.5">
                                 <button
                                   type="button"
-                                  onClick={() => handleVerifyPayment(p.id, true)}
+                                  onClick={() => handleConfirmPayment(p.id)}
                                   className="min-h-[36px] rounded-lg bg-emerald-600 px-2.5 text-[11px] font-semibold text-white hover:bg-emerald-700"
                                 >
                                   Confirmar
                                 </button>
                                 <button
                                   type="button"
-                                  onClick={() =>
-                                    handleVerifyPayment(p.id, false)
-                                  }
+                                  onClick={() => {
+                                    setRejectTargetPay(p);
+                                    setRejectReason("");
+                                  }}
                                   className="min-h-[36px] rounded-lg border border-rose-200 px-2.5 text-[11px] font-semibold text-rose-700 hover:bg-rose-50"
                                 >
                                   Rechazar
                                 </button>
                               </div>
                             ) : (
-                              <span className="text-[11px] text-slate-500">
-                                {p.verifiedByName
-                                  ? `Por ${p.verifiedByName}`
-                                  : `Anotó ${p.recordedByName}`}
-                              </span>
+                              <div className="text-[11px] text-slate-500">
+                                <div>
+                                  {p.verifiedByName
+                                    ? `Por ${p.verifiedByName}`
+                                    : `Anotó ${p.recordedByName}`}
+                                </div>
+                                {p.rejectionReason && (
+                                  <div className="text-[10px] text-rose-700">
+                                    {p.rejectionReason}
+                                  </div>
+                                )}
+                              </div>
                             )}
                           </td>
                         </tr>
@@ -1348,7 +1706,7 @@ export function FinanceView({
           </div>
 
           <div className="grid grid-cols-1 gap-3 md:hidden">
-            {state.commissions.map((c) => {
+            {visibleCommissions.map((c) => {
               const veh = vehicleById.get(c.vehicleId);
               return (
                 <article
@@ -1380,6 +1738,27 @@ export function FinanceView({
                       {formatUsd(c.amountUsd)}
                     </span>
                   </div>
+                  {c.status === "Pagada" && (
+                    <div className="text-[11px] font-medium text-emerald-700 tabular-nums">
+                      Pagada el {c.paidAt ?? c.updatedAt.slice(0, 10)} · Ref:{" "}
+                      <span className="font-mono">
+                        {c.paymentReference ?? "—"}
+                      </span>
+                    </div>
+                  )}
+                  {c.status === "Aprobada para pago" && canRecord && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPayCommTargetId(c.id);
+                        setPayCommDate(new Date().toISOString().slice(0, 10));
+                        setPayCommRef("");
+                      }}
+                      className="min-h-[42px] w-full rounded-xl bg-slate-900 text-xs font-semibold text-white hover:bg-slate-800"
+                    >
+                      Marcar pagada
+                    </button>
+                  )}
                 </article>
               );
             })}
@@ -1397,11 +1776,11 @@ export function FinanceView({
                   <th className="px-4 py-3.5 text-right">Precio de venta</th>
                   <th className="px-4 py-3.5 text-right">Comisión USD</th>
                   <th className="px-4 py-3.5">Estado</th>
-                  <th className="px-4 py-3.5">Fecha</th>
+                  <th className="px-4 py-3.5 text-right">Pago</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-xs">
-                {state.commissions.map((c) => {
+                {visibleCommissions.map((c) => {
                   const veh = vehicleById.get(c.vehicleId);
                   return (
                     <tr key={c.id} className="hover:bg-slate-50/70">
@@ -1426,8 +1805,33 @@ export function FinanceView({
                           {c.status}
                         </span>
                       </td>
-                      <td className="px-4 py-3.5 text-[11px] text-slate-500 tabular-nums whitespace-nowrap">
-                        {c.updatedAt.slice(0, 10)}
+                      <td className="px-4 py-3.5 text-right whitespace-nowrap">
+                        {c.status === "Pagada" ? (
+                          <div className="text-[11px] text-emerald-700 tabular-nums">
+                            <div>Pagada {c.paidAt ?? c.updatedAt.slice(0, 10)}</div>
+                            <div className="font-mono text-[10px]">
+                              Ref: {c.paymentReference ?? "—"}
+                            </div>
+                          </div>
+                        ) : c.status === "Aprobada para pago" && canRecord ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setPayCommTargetId(c.id);
+                              setPayCommDate(
+                                new Date().toISOString().slice(0, 10)
+                              );
+                              setPayCommRef("");
+                            }}
+                            className="min-h-[36px] rounded-lg bg-slate-900 px-3 text-[11px] font-semibold text-white hover:bg-slate-800"
+                          >
+                            Marcar pagada
+                          </button>
+                        ) : (
+                          <span className="text-[11px] text-slate-500 tabular-nums">
+                            {c.updatedAt.slice(0, 10)}
+                          </span>
+                        )}
                       </td>
                     </tr>
                   );
@@ -1512,23 +1916,27 @@ export function FinanceView({
 
               <label className="space-y-1 text-xs">
                 <span className="font-semibold text-slate-700">
-                  Interés mensual (%)
+                  Tasa de interés anual (%)
                 </span>
                 <input
                   type="number"
-                  step="0.1"
+                  step="0.5"
                   min="0"
                   required
                   disabled={!canEditPolicy}
-                  value={policyForm.monthlyInterestRatePct}
-                  onChange={(e) =>
+                  value={round2(toDecimal(policyForm.monthlyInterestRatePct).times(12))}
+                  onChange={(e) => {
+                    const annual = toDecimal(e.target.value);
                     setPolicyForm((prev) => ({
                       ...prev,
-                      monthlyInterestRatePct: e.target.value,
-                    }))
-                  }
+                      monthlyInterestRatePct: round2(annual.div(12)),
+                    }));
+                  }}
                   className="field-control min-h-[44px] w-full rounded-xl border border-slate-300 px-3 text-sm tabular-nums disabled:bg-slate-100"
                 />
+                <div className="text-[10px] text-slate-500 tabular-nums">
+                  Equivale a {policyForm.monthlyInterestRatePct}% mensual
+                </div>
               </label>
 
               <label className="space-y-1 text-xs">
@@ -1714,7 +2122,7 @@ export function FinanceView({
               onChange={(e) => setPayOperationId(e.target.value)}
               className="field-control min-h-[44px] w-full rounded-xl border border-slate-300 bg-white px-3 text-xs"
             >
-              {state.operations.map((op) => {
+              {activeOperations.map((op) => {
                 const veh = vehicleById.get(op.vehicleId);
                 return (
                   <option key={op.id} value={op.id}>
@@ -1725,6 +2133,34 @@ export function FinanceView({
               })}
             </select>
           </label>
+
+          {opBalanceSummary && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-[11px] text-slate-700 tabular-nums">
+              <div>
+                Requerido: <strong>{formatUsd(opBalanceSummary.requiredUsd)}</strong>{" "}
+                · Confirmado:{" "}
+                <strong className="text-emerald-700">
+                  {formatUsd(opBalanceSummary.confirmedUsd)}
+                </strong>{" "}
+                · Saldo:{" "}
+                <strong className="text-amber-800">
+                  {formatUsd(opBalanceSummary.remainingUsd)}
+                </strong>
+              </div>
+              {toDecimal(opBalanceSummary.remainingUsd).gt(0) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPayCurrency("USD");
+                    setPayAmount(opBalanceSummary.remainingUsd);
+                  }}
+                  className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-900 hover:bg-slate-100"
+                >
+                  Usar saldo pendiente
+                </button>
+              )}
+            </div>
+          )}
 
           <div className="grid gap-3 sm:grid-cols-2">
             <label className="space-y-1 text-xs">
@@ -1838,6 +2274,162 @@ export function FinanceView({
               className="min-h-[44px] rounded-xl bg-slate-900 px-5 text-xs font-semibold text-white hover:bg-slate-800"
             >
               Guardar pago
+            </button>
+          </div>
+        </form>
+      </NativeDialog>
+
+      {/* Modal: Motivo obligatorio para rechazar pago */}
+      <NativeDialog
+        open={rejectTargetPay !== null}
+        onClose={() => setRejectTargetPay(null)}
+        title="Indica el motivo del rechazo"
+        subtitle={
+          rejectTargetPay
+            ? `${rejectTargetPay.concept} · ${formatUsd(rejectTargetPay.amountUsd)}`
+            : undefined
+        }
+        maxWidthClass="md:max-w-md"
+      >
+        <form onSubmit={handleRejectPaymentSubmit} className="space-y-4">
+          <div className="flex flex-wrap gap-1.5">
+            {[
+              "Fondos aún no acreditados en banco",
+              "Referencia o comprobante inválido",
+              "Monto recibido no coincide",
+            ].map((preset) => (
+              <button
+                key={preset}
+                type="button"
+                onClick={() => setRejectReason(preset)}
+                className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[11px] font-medium text-slate-700 hover:bg-slate-100"
+              >
+                {preset}
+              </button>
+            ))}
+          </div>
+
+          <label className="block text-xs">
+            <span className="font-semibold text-slate-700">
+              Motivo del rechazo *
+            </span>
+            <input
+              required
+              minLength={3}
+              value={rejectReason}
+              onChange={(e) => setRejectReason(e.target.value)}
+              placeholder="Ej. Transferencia no reflejada en cuenta"
+              className="field-control mt-1 min-h-[44px] w-full rounded-xl border border-slate-300 px-3 text-xs"
+            />
+          </label>
+
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setRejectTargetPay(null)}
+              className="min-h-[44px] rounded-xl border border-slate-200 px-4 text-xs font-semibold text-slate-700"
+            >
+              Cancelar
+            </button>
+            <button
+              type="submit"
+              className="min-h-[44px] rounded-xl bg-rose-600 px-4 text-xs font-semibold text-white hover:bg-rose-700"
+            >
+              Rechazar pago
+            </button>
+          </div>
+        </form>
+      </NativeDialog>
+
+      {/* Modal: Confirmar Desembolso Bancario */}
+      <NativeDialog
+        open={confirmBankTarget !== null}
+        onClose={() => setConfirmBankTarget(null)}
+        title="Confirmar desembolso bancario"
+        subtitle={
+          confirmBankTarget
+            ? `${confirmBankTarget.bankEntityName ?? "Banco"} · ${formatUsd(confirmBankTarget.amountUsd)}`
+            : undefined
+        }
+        maxWidthClass="md:max-w-md"
+      >
+        <form onSubmit={handleConfirmBankSubmit} className="space-y-4">
+          <label className="block text-xs">
+            <span className="font-semibold text-slate-700">
+              Referencia de liquidación bancaria *
+            </span>
+            <input
+              required
+              minLength={2}
+              value={confirmBankRef}
+              onChange={(e) => setConfirmBankRef(e.target.value)}
+              placeholder="Ej. BNS-992841"
+              className="field-control mt-1 min-h-[44px] w-full rounded-xl border border-slate-300 px-3 font-mono text-xs"
+            />
+          </label>
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setConfirmBankTarget(null)}
+              className="min-h-[44px] rounded-xl border border-slate-200 px-4 text-xs font-semibold text-slate-700"
+            >
+              Cancelar
+            </button>
+            <button
+              type="submit"
+              className="min-h-[44px] rounded-xl bg-emerald-600 px-4 text-xs font-semibold text-white hover:bg-emerald-700"
+            >
+              Confirmar desembolso recibido
+            </button>
+          </div>
+        </form>
+      </NativeDialog>
+
+      {/* Modal: Marcar Comisión Pagada */}
+      <NativeDialog
+        open={payCommTargetId !== null}
+        onClose={() => setPayCommTargetId(null)}
+        title="Registrar pago de comisión"
+        subtitle="El vendedor verá de inmediato el estado Pagada y la referencia."
+        maxWidthClass="md:max-w-md"
+      >
+        <form onSubmit={handlePayCommissionSubmit} className="space-y-4">
+          <label className="block text-xs">
+            <span className="font-semibold text-slate-700">Fecha de pago *</span>
+            <input
+              type="date"
+              required
+              value={payCommDate}
+              onChange={(e) => setPayCommDate(e.target.value)}
+              className="field-control mt-1 min-h-[44px] w-full rounded-xl border border-slate-300 px-3 text-xs tabular-nums"
+            />
+          </label>
+          <label className="block text-xs">
+            <span className="font-semibold text-slate-700">
+              Referencia de transferencia / pago *
+            </span>
+            <input
+              required
+              minLength={2}
+              value={payCommRef}
+              onChange={(e) => setPayCommRef(e.target.value)}
+              placeholder="Ej. NOM-2026-041"
+              className="field-control mt-1 min-h-[44px] w-full rounded-xl border border-slate-300 px-3 font-mono text-xs"
+            />
+          </label>
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setPayCommTargetId(null)}
+              className="min-h-[44px] rounded-xl border border-slate-200 px-4 text-xs font-semibold text-slate-700"
+            >
+              Cancelar
+            </button>
+            <button
+              type="submit"
+              className="min-h-[44px] rounded-xl bg-slate-900 px-4 text-xs font-semibold text-white hover:bg-slate-800"
+            >
+              Marcar comisión pagada
             </button>
           </div>
         </form>

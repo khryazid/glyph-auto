@@ -30,6 +30,7 @@ import {
 } from "@/lib/dms/queries";
 import {
   canApproveDiscounts,
+  canReassignLeads,
   canViewFinancialCosts,
   projectVehicleForRole,
 } from "@/lib/dms/rbac";
@@ -37,8 +38,13 @@ import {
   evaluateDeliveryGate,
   getLeadInactivityHours,
 } from "@/lib/dms/rules";
-import { reviewDiscountRequestService } from "@/lib/dms/service";
 import {
+  reassignLeadService,
+  reviewDiscountRequestService,
+} from "@/lib/dms/service";
+import { COMMISSION_STATUS_BADGE } from "@/lib/dms/statusStyles";
+import {
+  ADVISORS,
   LEAD_STAGES,
   type DmsModule,
   type DmsState,
@@ -50,6 +56,7 @@ interface DashboardViewProps {
   state: DmsState;
   currentUser: UserProfile;
   onNavigate: (mod: DmsModule, preset?: ModulePreset) => void;
+  onGoToQuoter: (vehicleId: string) => void;
   onNotify: (msg: string, isErr?: boolean) => void;
 }
 
@@ -128,6 +135,7 @@ export function DashboardView({
   state,
   currentUser,
   onNavigate,
+  onGoToQuoter,
   onNotify,
 }: DashboardViewProps) {
   const isClient = useSyncExternalStore(
@@ -188,9 +196,18 @@ export function DashboardView({
     [state]
   );
 
+  const opById = useMemo(
+    () => new Map(state.operations.map((o) => [o.id, o])),
+    [state.operations]
+  );
+
   const overdueInstallmentsCount = useMemo(
-    () => state.installments.filter((i) => i.status === "Vencida").length,
-    [state.installments]
+    () =>
+      state.installments.filter((i) => {
+        const op = opById.get(i.operationId);
+        return !op?.cancelledAt && i.status === "Vencida";
+      }).length,
+    [opById, state.installments]
   );
 
   const agingRedCount = useMemo(
@@ -207,15 +224,41 @@ export function DashboardView({
     [state.discountRequests]
   );
 
+  const myApprovedDiscounts = useMemo(() => {
+    if (currentUser.role !== "sales" || !currentUser.advisorId) return [];
+    const vehById = new Map(state.vehicles.map((v) => [v.id, v]));
+    return state.discountRequests.filter((d) => {
+      if (d.status !== "Aprobada" || d.advisorId !== currentUser.advisorId) {
+        return false;
+      }
+      const veh = vehById.get(d.vehicleId);
+      return Boolean(
+        veh && (veh.status === "Disponible" || veh.status === "Reservado")
+      );
+    });
+  }, [currentUser.advisorId, currentUser.role, state.discountRequests, state.vehicles]);
+
+  const myCommissions = useMemo(() => {
+    if (currentUser.role !== "sales" || !currentUser.advisorId) return [];
+    return state.commissions
+      .filter(
+        (c) =>
+          c.advisorId === currentUser.advisorId && c.status !== "Cancelada"
+      )
+      .slice(0, 5);
+  }, [currentUser.advisorId, currentUser.role, state.commissions]);
+
   const pendingPaymentsCount = useMemo(
     () =>
-      state.payments.filter((p) => p.status === "Pendiente de Verificación")
-        .length,
-    [state.payments]
+      state.payments.filter((p) => {
+        const op = opById.get(p.operationId);
+        return !op?.cancelledAt && p.status === "Pendiente de Verificación";
+      }).length,
+    [opById, state.payments]
   );
 
   const pendingDeliveryOps = useMemo(() => {
-    return state.operations.filter((op) => !op.deliveredAt);
+    return state.operations.filter((op) => !op.deliveredAt && !op.cancelledAt);
   }, [state.operations]);
 
   const deliveryRoleStats = useMemo(() => {
@@ -243,45 +286,57 @@ export function DashboardView({
       .filter((p) => p.status === "Verificado")
       .reduce((acc, p) => acc.plus(toDecimal(p.amountUsd)), new Decimal(0));
 
-    const realizedProfit = state.operations.reduce(
+    const validOps = state.operations.filter((op) => !op.cancelledAt);
+    const realizedProfit = validOps.reduce(
       (acc, op) => acc.plus(toDecimal(op.netProfitSnapshotUsd)),
       new Decimal(0)
     );
 
-    const immobilizedCapital = projectedVehicles
-      .filter(
-        (p) =>
-          p.vehicle.status !== "Entregado" &&
-          p.vehicle.status !== "Vendido (En Trámite)"
-      )
-      .reduce(
-        (acc, p) =>
-          acc.plus(toDecimal(p.financials?.totalRealCostUsd ?? "0")),
-        new Decimal(0)
-      );
+    const activePatioUnits = projectedVehicles.filter(
+      (p) =>
+        p.vehicle.status !== "Entregado" &&
+        p.vehicle.status !== "Vendido (En Trámite)"
+    );
+    const ownPatioUnits = activePatioUnits.filter(
+      (p) => p.vehicle.ownershipType !== "En consignación"
+    );
+    const consignmentPatioUnits = activePatioUnits.filter(
+      (p) => p.vehicle.ownershipType === "En consignación"
+    );
+
+    // Regla obligatoria: carros en consignación NO suman al capital propio invertido en patio
+    const immobilizedCapital = ownPatioUnits.reduce(
+      (acc, p) => acc.plus(toDecimal(p.financials?.totalRealCostUsd ?? "0")),
+      new Decimal(0)
+    );
 
     return {
       verifiedCashUsd: verifiedCash.toFixed(2),
       realizedProfitUsd: realizedProfit.toFixed(2),
       immobilizedCapitalUsd: immobilizedCapital.toFixed(2),
-      opsCount: state.operations.length,
+      ownPatioCount: ownPatioUnits.length,
+      consignmentPatioCount: consignmentPatioUnits.length,
+      opsCount: validOps.length,
     };
   }, [currentUser.role, state.payments, state.operations, projectedVehicles]);
 
   const profitChartData: ProfitDatum[] = useMemo(() => {
-    return state.operations.slice(0, 8).map((op) => {
-      const veh = state.vehicles.find((v) => v.id === op.vehicleId);
-      return {
-        id: op.id,
-        shortLabel: veh ? getShortVehicleName(veh.model) : op.id,
-        fullName: veh
-          ? `${veh.brand} ${veh.model} (${veh.year})`
-          : op.vehicleId,
-        stockCode: veh?.stockCode ?? op.id,
-        customerName: op.customerName,
-        ganancia: Number(op.netProfitSnapshotUsd),
-      };
-    });
+    return state.operations
+      .filter((op) => !op.cancelledAt)
+      .slice(0, 8)
+      .map((op) => {
+        const veh = state.vehicles.find((v) => v.id === op.vehicleId);
+        return {
+          id: op.id,
+          shortLabel: veh ? getShortVehicleName(veh.model) : op.id,
+          fullName: veh
+            ? `${veh.brand} ${veh.model} (${veh.year})`
+            : op.vehicleId,
+          stockCode: veh?.stockCode ?? op.id,
+          customerName: op.customerName,
+          ganancia: Number(op.netProfitSnapshotUsd),
+        };
+      });
   }, [state.operations, state.vehicles]);
 
   const profitLabelById = useMemo(
@@ -321,6 +376,18 @@ export function DashboardView({
     } catch (err) {
       onNotify(
         err instanceof Error ? err.message : "No se pudo revisar la solicitud.",
+        true
+      );
+    }
+  };
+
+  const handleReassignLead = (leadId: string, nextAdvisorId: string) => {
+    try {
+      reassignLeadService(currentUser, leadId, nextAdvisorId);
+      onNotify("Cliente reasignado correctamente.");
+    } catch (err) {
+      onNotify(
+        err instanceof Error ? err.message : "No se pudo reasignar el cliente.",
         true
       );
     }
@@ -482,7 +549,7 @@ export function DashboardView({
             <div className="text-[11px] sm:text-xs font-medium text-slate-500">
               Dinero confirmado en caja
             </div>
-            <div className="mt-1 font-display text-lg sm:text-2xl font-bold leading-tight tabular-nums text-emerald-700 break-words">
+            <div className="mt-1 font-display text-base sm:text-xl xl:text-[22px] font-bold leading-tight tabular-nums text-emerald-700 whitespace-nowrap">
               {formatUsd(financialStats.verifiedCashUsd)}
             </div>
             <div className="mt-1 text-[10px] sm:text-[11px] leading-snug tabular-nums text-slate-500">
@@ -498,13 +565,13 @@ export function DashboardView({
 
           <article className="min-w-0 rounded-2xl border border-slate-900 bg-slate-900 p-3 sm:p-4 text-white">
             <div className="text-[11px] sm:text-xs font-medium text-slate-300">
-              Ganancia neta real ({pluralize(financialStats.opsCount, "venta", "ventas")})
+              Ganancia neta de ventas ({pluralize(financialStats.opsCount, "venta", "ventas")})
             </div>
-            <div className="mt-1 font-display text-lg sm:text-2xl font-bold leading-tight tabular-nums text-white break-words">
+            <div className="mt-1 font-display text-base sm:text-xl xl:text-[22px] font-bold leading-tight tabular-nums text-white whitespace-nowrap">
               {formatUsd(financialStats.realizedProfitUsd)}
             </div>
             <div className="mt-1 text-[10px] sm:text-[11px] leading-snug text-slate-300">
-              Descontando costo, gastos y comisión
+              Descuenta compra/liquidación, taller, trámites y comisión
             </div>
           </article>
 
@@ -512,25 +579,12 @@ export function DashboardView({
             <div className="text-[11px] sm:text-xs font-medium text-slate-500">
               Dinero invertido en patio
             </div>
-            <div className="mt-1 font-display text-lg sm:text-2xl font-bold leading-tight tabular-nums text-slate-900 break-words">
+            <div className="mt-1 font-display text-base sm:text-xl xl:text-[22px] font-bold leading-tight tabular-nums text-slate-900 whitespace-nowrap">
               {formatUsd(financialStats.immobilizedCapitalUsd)}
             </div>
             <div className="mt-1 text-[10px] sm:text-[11px] leading-snug text-slate-500 tabular-nums">
-              {pluralize(
-                projectedVehicles.filter(
-                  (p) => p.vehicle.status === "Disponible"
-                ).length,
-                "disponible",
-                "disponibles"
-              )}{" "}
-              ·{" "}
-              {pluralize(
-                projectedVehicles.filter(
-                  (p) => p.vehicle.status === "Reservado"
-                ).length,
-                "apartado",
-                "apartados"
-              )}
+              {pluralize(financialStats.ownPatioCount, "propio", "propios")} ·{" "}
+              {financialStats.consignmentPatioCount} en consignación
             </div>
           </article>
 
@@ -646,11 +700,15 @@ export function DashboardView({
                 ? "Mis comisiones"
                 : "Carros entregados"}
             </div>
-            <div className="mt-1 font-display text-lg sm:text-2xl font-bold leading-tight tabular-nums text-white break-words">
+            <div className="mt-1 font-display text-base sm:text-xl xl:text-[22px] font-bold leading-tight tabular-nums text-white whitespace-nowrap">
               {currentUser.role === "sales"
                 ? formatUsd(
                     state.commissions
-                      .filter((c) => c.advisorId === currentUser.advisorId)
+                      .filter(
+                        (c) =>
+                          c.advisorId === currentUser.advisorId &&
+                          c.status !== "Cancelada"
+                      )
                       .reduce(
                         (acc, c) => acc.plus(toDecimal(c.amountUsd)),
                         new Decimal(0)
@@ -693,9 +751,17 @@ export function DashboardView({
                       (o) => o.id === ins.operationId
                     );
                     return (
-                      <div
+                      <button
                         key={ins.id}
-                        className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 text-xs"
+                        type="button"
+                        onClick={() =>
+                          onNavigate("finance", {
+                            financeTab: "installments",
+                            installmentStatus:
+                              ins.status === "Pagada" ? "all" : ins.status,
+                          })
+                        }
+                        className="flex w-full items-center justify-between rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 text-left text-xs hover:bg-slate-100/80 transition-colors"
                       >
                         <div>
                           <div className="font-bold text-slate-900">
@@ -709,7 +775,7 @@ export function DashboardView({
                         <span className="font-bold text-slate-900 tabular-nums">
                           {formatUsd(ins.amountUsd)}
                         </span>
-                      </div>
+                      </button>
                     );
                   })}
                 </div>
@@ -750,9 +816,16 @@ export function DashboardView({
                     legal
                   );
                   return (
-                    <div
+                    <button
                       key={op.id}
-                      className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 text-xs"
+                      type="button"
+                      onClick={() =>
+                        onNavigate("delivery", {
+                          deliveryTab: "activa",
+                          focusOperationId: op.id,
+                        })
+                      }
+                      className="flex w-full items-center justify-between rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 text-left text-xs hover:bg-slate-100/80 transition-colors"
                     >
                       <div>
                         <div className="font-bold text-slate-900">
@@ -773,7 +846,7 @@ export function DashboardView({
                       >
                         {gate.canDeliver ? "Listo" : "Pendiente"}
                       </span>
-                    </div>
+                    </button>
                   );
                 })}
               </div>
@@ -813,9 +886,19 @@ export function DashboardView({
                     return (
                       <div
                         key={lead.id}
-                        className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 text-xs"
+                        className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 text-xs"
                       >
-                        <div className="min-w-0">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onNavigate("crm", {
+                              crmView: "lista",
+                              crmQuick: "sin_respuesta",
+                              focusLeadId: lead.id,
+                            })
+                          }
+                          className="min-w-0 flex-1 text-left hover:opacity-80"
+                        >
                           <div className="truncate font-bold text-slate-900">
                             {lead.customerName}
                           </div>
@@ -825,10 +908,29 @@ export function DashboardView({
                               : "Por definir"}{" "}
                             · {lead.stage}
                           </div>
+                        </button>
+
+                        <div className="flex shrink-0 items-center justify-between gap-2">
+                          {canReassignLeads(currentUser.role) && (
+                            <select
+                              aria-label={`Reasignar vendedor para ${lead.customerName}`}
+                              value={lead.advisorId}
+                              onChange={(e) =>
+                                handleReassignLead(lead.id, e.target.value)
+                              }
+                              className="min-h-[34px] rounded-lg border border-slate-200 bg-white px-2 text-[11px] font-semibold text-slate-700"
+                            >
+                              {ADVISORS.map((a) => (
+                                <option key={a.id} value={a.id}>
+                                  {a.name.split(" ")[0]}
+                                </option>
+                              ))}
+                            </select>
+                          )}
+                          <span className="shrink-0 rounded-full bg-rose-100 px-2.5 py-0.5 text-[10px] font-semibold tabular-nums text-rose-700">
+                            Hace {hrs}h
+                          </span>
                         </div>
-                        <span className="shrink-0 rounded-full bg-rose-100 px-2.5 py-0.5 text-[10px] font-semibold text-rose-700">
-                          Hace {hrs}h
-                        </span>
                       </div>
                     );
                   })}
@@ -938,9 +1040,17 @@ export function DashboardView({
               ) : (
                 <div className="space-y-2">
                   {agingVehiclesQuery.elementos.map((item) => (
-                    <div
+                    <button
                       key={item.vehicle.id}
-                      className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 text-xs"
+                      type="button"
+                      onClick={() =>
+                        onNavigate("inventory", {
+                          inventoryTab: "activos",
+                          inventoryAgingOnly: true,
+                          focusVehicleId: item.vehicle.id,
+                        })
+                      }
+                      className="flex w-full items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 text-left text-xs hover:bg-slate-100/80 transition-colors"
                     >
                       <div className="min-w-0">
                         <div className="truncate font-bold text-slate-900">
@@ -961,7 +1071,7 @@ export function DashboardView({
                       >
                         {pluralize(item.patioAgeDays, "día", "días")}
                       </span>
-                    </div>
+                    </button>
                   ))}
                 </div>
               )}
@@ -983,19 +1093,112 @@ export function DashboardView({
         </section>
       </div>
 
+      {/* Bloque exclusivo del Vendedor: Estado de mis comisiones y descuentos aprobados */}
+      {currentUser.role === "sales" && (
+        <section className="rounded-2xl border border-slate-200/80 bg-white p-5 space-y-4">
+          {myApprovedDiscounts.length > 0 && (
+            <div className="space-y-2">
+              <h2 className="font-display text-sm font-bold text-emerald-900">
+                Descuentos aprobados listos para usar ({myApprovedDiscounts.length})
+              </h2>
+              <div className="grid gap-2.5 sm:grid-cols-2">
+                {myApprovedDiscounts.map((req) => {
+                  const veh = state.vehicles.find((v) => v.id === req.vehicleId);
+                  return (
+                    <div
+                      key={req.id}
+                      className="flex items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50/70 px-3.5 py-2.5 text-xs"
+                    >
+                      <div className="min-w-0">
+                        <div className="truncate font-bold text-emerald-950">
+                          {veh
+                            ? `${veh.brand} ${veh.model} (${veh.stockCode})`
+                            : req.vehicleId}
+                        </div>
+                        <div className="text-[11px] text-emerald-800 tabular-nums">
+                          Aprobado -{req.requestedPct}% · {formatUsd(req.requestedPriceUsd)}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => onGoToQuoter(req.vehicleId)}
+                        className="min-h-[38px] shrink-0 rounded-xl bg-emerald-700 px-3 text-xs font-semibold text-white hover:bg-emerald-800"
+                      >
+                        Aplicar en cotizador
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          <div>
+            <h2 className="font-display text-sm font-bold text-slate-900">
+              Estado de mis comisiones ({myCommissions.length})
+            </h2>
+            <p className="text-xs text-slate-500">
+              Pasan de Proyectada a Aprobada cuando se entrega el vehículo y a Pagada al emitirse tu pago en Administración.
+            </p>
+          </div>
+
+          {myCommissions.length === 0 ? (
+            <p className="rounded-xl border border-dashed border-slate-200 p-4 text-xs text-slate-500">
+              Aún no tienes comisiones registradas.
+            </p>
+          ) : (
+            <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+              {myCommissions.map((c) => {
+                const veh = state.vehicles.find((v) => v.id === c.vehicleId);
+                return (
+                  <div
+                    key={c.id}
+                    className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 text-xs space-y-1.5"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <span className="font-bold text-slate-900">
+                        {veh
+                          ? `${veh.brand} ${veh.model} (${veh.stockCode})`
+                          : c.vehicleId}
+                      </span>
+                      <span
+                        className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-semibold ${COMMISSION_STATUS_BADGE[c.status]}`}
+                      >
+                        {c.status}
+                      </span>
+                    </div>
+                    <div className="text-base font-bold text-slate-900 tabular-nums">
+                      {formatUsd(c.amountUsd)}
+                    </div>
+                    {c.status === "Pagada" && (
+                      <div className="text-[11px] font-medium text-emerald-700 tabular-nums">
+                        Pagada el {c.paidAt ?? c.updatedAt.slice(0, 10)} · Ref:{" "}
+                        <span className="font-mono">
+                          {c.paymentReference ?? "—"}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      )}
+
       {/* Gráfica única enfocada según el cargo */}
       <section className="rounded-2xl border border-slate-200/80 bg-white p-5">
         <div>
           <h2 className="font-display text-sm font-bold text-slate-900">
             {currentUser.role === "owner"
-              ? "Ganancia real de las últimas ventas"
+              ? "Ganancia neta de las últimas ventas"
               : currentUser.role === "finance"
                 ? "Estado de las cuotas por cobrar"
                 : "Avance de clientes por etapa"}
           </h2>
           <p className="text-xs text-slate-500">
             {currentUser.role === "owner"
-              ? "Muestra las 8 ventas más recientes descontando compra, taller, trámites y comisiones."
+              ? "Muestra las 8 ventas más recientes descontando compra/liquidación, taller, trámites y comisiones."
               : currentUser.role === "finance"
                 ? "Resumen visual de cuotas al día, por vencer y vencidas."
                 : "Cantidad de clientes en cada etapa."}

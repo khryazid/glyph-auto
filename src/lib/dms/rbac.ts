@@ -24,6 +24,31 @@ export function canEditVehiclePrice(role: UserRole): boolean {
   return role === "owner" || role === "manager";
 }
 
+export function canEditVehicleDetails(role: UserRole): boolean {
+  return (
+    role === "owner" ||
+    role === "manager" ||
+    role === "pdi" ||
+    role === "legal"
+  );
+}
+
+export function canCancelOperations(role: UserRole): boolean {
+  return role === "owner" || role === "manager";
+}
+
+export function canReleaseReservation(
+  role: UserRole,
+  vehicle: Pick<Vehicle, "reservedByAdvisorId">,
+  advisorId?: string
+): boolean {
+  if (role === "owner" || role === "manager") return true;
+  if (role === "sales" && advisorId) {
+    return vehicle.reservedByAdvisorId === advisorId;
+  }
+  return false;
+}
+
 export function canReassignLeads(role: UserRole): boolean {
   return role === "owner" || role === "manager";
 }
@@ -91,7 +116,7 @@ export function visibleModulesForRole(role: UserRole): DmsModule[] {
 
 /**
  * Proyecta un vehículo según el rol activo (blindaje de márgenes a nivel de servicio).
- * Asesor de Ventas, Patio/PDI y Gestoría nunca reciben el costo de adquisición ni la utilidad.
+ * Vendedor, Patio y Taller y Trámites nunca reciben costos internos, liquidación ni gastos en dinero.
  */
 export function projectVehicleForRole(
   vehicle: Vehicle,
@@ -105,18 +130,23 @@ export function projectVehicleForRole(
   const canSeeFinancials = canViewFinancialCosts(role);
 
   if (!canSeeFinancials) {
-    const safeExpenses =
-      role === "pdi"
-        ? vehicleExpenses.filter((e) => e.kind === "Preparación y taller")
-        : [];
-    const { acquisitionCostUsd: _hidden, ...rest } = vehicle;
-    void _hidden;
+    const {
+      acquisitionCostUsd: _hiddenAcq,
+      consignorPayoutUsd: _hiddenPayout,
+      consignorName: _hiddenOwner,
+      ...rest
+    } = vehicle;
+    void _hiddenAcq;
+    void _hiddenPayout;
+    void _hiddenOwner;
     return {
       vehicle: {
         ...rest,
         acquisitionCostUsd: null,
+        consignorPayoutUsd: null,
+        consignorName: null,
       },
-      expenses: safeExpenses,
+      expenses: [],
       financials: null,
       patioAgeDays,
       agingAlert,

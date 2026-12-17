@@ -3,6 +3,7 @@
 import { useMemo, useRef, useState } from "react";
 import {
   AlertOctagon,
+  Ban,
   Banknote,
   CheckCircle2,
   ChevronDown,
@@ -16,32 +17,42 @@ import {
   ShieldCheck,
   Wrench,
 } from "lucide-react";
+import Decimal from "decimal.js";
 import { ListPaginationBar } from "@/components/ListPaginationBar";
 import { NativeDialog } from "@/components/NativeDialog";
 import { pluralize } from "@/lib/dms/format";
-import { formatLocal, formatUsd } from "@/lib/dms/money";
+import { formatLocal, formatUsd, round2, toDecimal } from "@/lib/dms/money";
 import { consultarEntregasEntregadas } from "@/lib/dms/queries";
 import {
   canAddVehicleExpense,
+  canCancelOperations,
   canEditLegalAndDeliver,
   canEditPdi,
+  canRecordPayments,
   canVerifyPayments,
+  canViewFinancialCosts,
 } from "@/lib/dms/rbac";
 import { evaluateDeliveryGate } from "@/lib/dms/rules";
 import {
   addVehicleExpenseService,
+  cancelOperationOrReservationService,
   completeVehicleDeliveryService,
+  recordPaymentService,
   updateLegalDossierService,
   updatePdiChecklistService,
   verifyPaymentService,
 } from "@/lib/dms/service";
-import type {
-  DmsState,
-  ExpenseKind,
-  LegalDossier,
-  PdiChecklist,
-  SaleOperation,
-  UserProfile,
+import {
+  CANCELLATION_REASONS,
+  type CancellationFundsAction,
+  type CancellationReason,
+  type DmsState,
+  type ExpenseKind,
+  type LegalDossier,
+  type PaymentRecord,
+  type PdiChecklist,
+  type SaleOperation,
+  type UserProfile,
 } from "@/lib/dms/types";
 import type { ModulePreset } from "./DmsApp";
 
@@ -102,8 +113,12 @@ export function DeliveryGateView({
   const [deliveredSearch, setDeliveredSearch] = useState("");
   const [deliveredPage, setDeliveredPage] = useState(1);
   const [deliveredMobileBatches, setDeliveredMobileBatches] = useState(1);
-  const [expandedOpId, setExpandedOpId] = useState<string | null>(null);
-  const [expandedPrepId, setExpandedPrepId] = useState<string | null>(null);
+  const [expandedOpId, setExpandedOpId] = useState<string | null>(
+    initialPreset?.focusOperationId ?? null
+  );
+  const [expandedPrepId, setExpandedPrepId] = useState<string | null>(
+    initialPreset?.focusPrepVehicleId ?? null
+  );
   const topRef = useRef<HTMLDivElement>(null);
 
   const [actaOpId, setActaOpId] = useState<string | null>(null);
@@ -112,11 +127,46 @@ export function DeliveryGateView({
   const [expCategory, setExpCategory] = useState("Taller y preparación");
   const [expDescription, setExpDescription] = useState("");
   const [expAmount, setExpAmount] = useState("150");
+  const [expDate, setExpDate] = useState(() =>
+    new Date().toISOString().slice(0, 10)
+  );
+
+  // Placa y notas editables en Trámites (estado por operación para cero pérdida al alternar)
+  const [plateDrafts, setPlateDrafts] = useState<Record<string, string>>({});
+  const [legalNoteDrafts, setLegalNoteDrafts] = useState<Record<string, string>>(
+    {}
+  );
+
+  // Abono rápido & Rechazo de pago desde Entregas
+  const [quickPayOpId, setQuickPayOpId] = useState<string | null>(null);
+  const [quickPayCurrency, setQuickPayCurrency] = useState<"USD" | "LOCAL">(
+    "USD"
+  );
+  const [quickPayAmount, setQuickPayAmount] = useState("500");
+  const [quickPayMethod, setQuickPayMethod] = useState("Efectivo en caja");
+  const [quickPayRef, setQuickPayRef] = useState("");
+  const [rejectPayTarget, setRejectPayTarget] = useState<PaymentRecord | null>(
+    null
+  );
+  const [rejectReason, setRejectReason] = useState("");
+
+  // Modal Cancelar o cambiar carro
+  const [cancelTargetOp, setCancelTargetOp] = useState<SaleOperation | null>(
+    null
+  );
+  const [cancelReason, setCancelReason] =
+    useState<CancellationReason>("Cliente desistió");
+  const [cancelFundsAction, setCancelFundsAction] =
+    useState<CancellationFundsAction>("Devolver dinero al cliente");
+  const [cancelNote, setCancelNote] = useState("");
 
   const canWorkshop = canEditPdi(currentUser.role);
   const canExpense = canAddVehicleExpense(currentUser.role);
   const canLegal = canEditLegalAndDeliver(currentUser.role);
   const canVerify = canVerifyPayments(currentUser.role);
+  const canRecordPay = canRecordPayments(currentUser.role);
+  const canCancelOp = canCancelOperations(currentUser.role);
+  const showCosts = canViewFinancialCosts(currentUser.role);
 
   const vehicleById = useMemo(
     () => new Map(state.vehicles.map((v) => [v.id, v])),
@@ -131,9 +181,10 @@ export function DeliveryGateView({
     [state.legalDossiers]
   );
 
-  // Cola activa: solo vehículos vendidos sin entregar y carros en preparación de taller
+  // Cola activa: solo vehículos vendidos sin entregar (no cancelados) y carros en preparación de taller
   const inTransitDeliveries = useMemo(() => {
     return state.operations.filter((op) => {
+      if (op.deliveredAt || op.cancelledAt) return false;
       const veh = vehicleById.get(op.vehicleId);
       return veh?.status === "Vendido (En Trámite)";
     });
@@ -190,7 +241,10 @@ export function DeliveryGateView({
   );
 
   const deliveredTotal = useMemo(
-    () => state.operations.filter((op) => op.deliveredAt !== null).length,
+    () =>
+      state.operations.filter(
+        (op) => op.deliveredAt !== null && op.cancelledAt === null
+      ).length,
     [state.operations]
   );
 
@@ -216,8 +270,14 @@ export function DeliveryGateView({
 
   const handleApproveWorkshop = (vehicleId: string) => {
     try {
-      updatePdiChecklistService(currentUser, vehicleId, { approved: true });
-      onNotify("Revisión de taller aprobada (5 de 5 listos).");
+      const res = updatePdiChecklistService(currentUser, vehicleId, {
+        approved: true,
+      });
+      onNotify(
+        res.movedToAvailable
+          ? "Revisión de taller aprobada (5 de 5). El vehículo pasó a Disponible para la venta."
+          : "Revisión de taller aprobada (5 de 5 listos)."
+      );
     } catch (err) {
       onNotify(
         err instanceof Error
@@ -243,13 +303,106 @@ export function DeliveryGateView({
     }
   };
 
+  const handleSaveLegalPlateAndNotes = (
+    opId: string,
+    plateValue: string,
+    notesValue: string
+  ) => {
+    try {
+      updateLegalDossierService(currentUser, opId, {
+        plate: plateValue,
+        notes: notesValue,
+      });
+      onNotify("Placa definitiva y notas del trámite guardadas.");
+    } catch (err) {
+      onNotify(
+        err instanceof Error ? err.message : "No se pudieron guardar los cambios.",
+        true
+      );
+    }
+  };
+
   const handleVerifyPending = (paymentId: string) => {
     try {
       verifyPaymentService(currentUser, paymentId, true);
-      onNotify("Pago confirmado. Ya quedó listo el paso de Administración.");
+      onNotify("Pago confirmado en la operación.");
     } catch (err) {
       onNotify(
         err instanceof Error ? err.message : "No tienes permiso.",
+        true
+      );
+    }
+  };
+
+  const handleRejectPaymentSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!rejectPayTarget) return;
+    try {
+      verifyPaymentService(currentUser, rejectPayTarget.id, false, {
+        rejectionReason: rejectReason,
+      });
+      setRejectPayTarget(null);
+      setRejectReason("");
+      onNotify("Pago marcado como rechazado.");
+    } catch (err) {
+      onNotify(
+        err instanceof Error ? err.message : "Indica un motivo válido.",
+        true
+      );
+    }
+  };
+
+  const handleQuickPaySubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!quickPayOpId) return;
+    try {
+      recordPaymentService(currentUser, {
+        operationId: quickPayOpId,
+        installmentId: null,
+        concept: "Abono parcial a operación",
+        currency: quickPayCurrency,
+        amountOriginal: quickPayAmount,
+        method: quickPayMethod,
+        reference: quickPayRef,
+        autoVerify: true,
+      });
+      setQuickPayOpId(null);
+      setQuickPayRef("");
+      onNotify("Abono registrado y confirmado en la operación.");
+    } catch (err) {
+      onNotify(
+        err instanceof Error ? err.message : "No se pudo registrar el abono.",
+        true
+      );
+    }
+  };
+
+  const handleConfirmCancelOp = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!cancelTargetOp) return;
+    const hasClientPays = state.payments.some(
+      (p) =>
+        p.operationId === cancelTargetOp.id &&
+        p.kind !== "desembolso_bancario" &&
+        p.status !== "Rechazado" &&
+        p.status !== "Devuelto"
+    );
+    try {
+      cancelOperationOrReservationService(currentUser, {
+        vehicleId: cancelTargetOp.vehicleId,
+        operationId: cancelTargetOp.id,
+        reason: cancelReason,
+        fundsAction: hasClientPays ? cancelFundsAction : "Sin pagos",
+        note: cancelNote,
+      });
+      setCancelTargetOp(null);
+      setCancelNote("");
+      onNotify(
+        "Operación cancelada: vehículo devuelto a Disponible y movimiento registrado en el Historial."
+      );
+    } catch (err) {
+      onNotify(
+        err instanceof Error ? err.message : "No se pudo cancelar la operación.",
         true
       );
     }
@@ -282,6 +435,7 @@ export function DeliveryGateView({
         category: expCategory,
         description: expDescription,
         amountUsd: expAmount,
+        expenseDate: expDate,
       });
       setExpenseVehicleId(null);
       setExpDescription("");
@@ -538,7 +692,49 @@ export function DeliveryGateView({
                                 {formatUsd(gate.verifiedAmountUsd)}
                               </strong>
                             </div>
+                            {!gate.financeOk && (
+                              <div className="flex justify-between text-[11px] text-amber-800">
+                                <span>Saldo faltante:</span>
+                                <strong className="font-bold">
+                                  {formatUsd(
+                                    round2(
+                                      Decimal.max(
+                                        0,
+                                        toDecimal(gate.requiredAmountUsd).minus(
+                                          toDecimal(gate.verifiedAmountUsd)
+                                        )
+                                      )
+                                    )
+                                  )}
+                                </strong>
+                              </div>
+                            )}
                           </div>
+
+                          {canRecordPay && !gate.financeOk && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const rem = round2(
+                                  Decimal.max(
+                                    0,
+                                    toDecimal(gate.requiredAmountUsd).minus(
+                                      toDecimal(gate.verifiedAmountUsd)
+                                    )
+                                  )
+                                );
+                                setQuickPayOpId(op.id);
+                                setQuickPayCurrency("USD");
+                                setQuickPayAmount(rem);
+                                setQuickPayMethod("Efectivo en caja");
+                                setQuickPayRef(`ABN-${Date.now().toString().slice(-4)}`);
+                              }}
+                              className="inline-flex min-h-[38px] w-full items-center justify-center gap-1 rounded-xl border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-800 hover:bg-slate-100"
+                            >
+                              <Plus className="h-3.5 w-3.5" />
+                              Registrar abono
+                            </button>
+                          )}
 
                           {verifiedPays.length > 0 && (
                             <div className="space-y-1.5 border-t border-emerald-200/70 pt-2.5">
@@ -588,25 +784,40 @@ export function DeliveryGateView({
                                   key={p.id}
                                   className="flex items-center justify-between gap-2 rounded-xl bg-white p-2.5 text-xs"
                                 >
-                                  <div>
+                                  <div className="min-w-0">
                                     <div className="font-bold text-slate-900 tabular-nums">
                                       {formatUsd(p.amountUsd)}
                                     </div>
                                     <div className="text-[11px] text-slate-500">
-                                      Ref:{" "}
+                                      {p.kind === "desembolso_bancario"
+                                        ? `Banco ${p.bankEntityName ?? ""}`
+                                        : p.method}{" "}
+                                      · Ref:{" "}
                                       <span className="font-mono">
                                         {p.reference}
                                       </span>
                                     </div>
                                   </div>
                                   {canVerify ? (
-                                    <button
-                                      type="button"
-                                      onClick={() => handleVerifyPending(p.id)}
-                                      className="min-h-[40px] rounded-xl bg-emerald-600 px-3 text-xs font-semibold text-white hover:bg-emerald-700"
-                                    >
-                                      Confirmar
-                                    </button>
+                                    <div className="flex shrink-0 items-center gap-1">
+                                      <button
+                                        type="button"
+                                        onClick={() => handleVerifyPending(p.id)}
+                                        className="min-h-[38px] rounded-xl bg-emerald-600 px-2.5 text-xs font-semibold text-white hover:bg-emerald-700"
+                                      >
+                                        Confirmar
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setRejectPayTarget(p);
+                                          setRejectReason("");
+                                        }}
+                                        className="min-h-[38px] rounded-xl border border-rose-200 bg-rose-50 px-2.5 text-xs font-semibold text-rose-700 hover:bg-rose-100"
+                                      >
+                                        Rechazar
+                                      </button>
+                                    </div>
                                   ) : (
                                     <span className="text-[11px] text-slate-500">
                                       Lo confirma Administración
@@ -695,7 +906,8 @@ export function DeliveryGateView({
                                       className="inline-flex min-h-[40px] items-center gap-1 rounded-xl border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-100"
                                     >
                                       <Plus className="h-3.5 w-3.5" />
-                                      Agregar gasto ({vehExpenses.length})
+                                      Agregar gasto
+                                      {showCosts ? ` (${vehExpenses.length})` : ""}
                                     </button>
                                   )}
                                   {canWorkshop && !pdi.approved && (
@@ -804,10 +1016,69 @@ export function DeliveryGateView({
                                   </label>
                                 );
                               })}
-                              {legal.notes && (
-                                <p className="pt-1 text-[11px] text-slate-500">
-                                  Nota: {legal.notes}
-                                </p>
+                              {canLegal ? (
+                                <div className="space-y-2 border-t border-slate-200/80 pt-2.5 text-xs">
+                                  <label className="block">
+                                    <span className="font-semibold text-slate-700">
+                                      Placa definitiva
+                                    </span>
+                                    <input
+                                      value={
+                                        plateDrafts[op.id] ??
+                                        vehicle?.plate ??
+                                        ""
+                                      }
+                                      onChange={(e) =>
+                                        setPlateDrafts((prev) => ({
+                                          ...prev,
+                                          [op.id]: e.target.value,
+                                        }))
+                                      }
+                                      placeholder="Ej. AK910ZV"
+                                      className="mt-1 min-h-[40px] w-full rounded-xl border border-slate-300 bg-white px-3 font-mono text-xs uppercase"
+                                    />
+                                  </label>
+                                  <label className="block">
+                                    <span className="font-semibold text-slate-700">
+                                      Notas del trámite
+                                    </span>
+                                    <textarea
+                                      rows={2}
+                                      value={
+                                        legalNoteDrafts[op.id] ?? legal.notes
+                                      }
+                                      onChange={(e) =>
+                                        setLegalNoteDrafts((prev) => ({
+                                          ...prev,
+                                          [op.id]: e.target.value,
+                                        }))
+                                      }
+                                      placeholder="Observaciones de notaría, póliza o traspaso..."
+                                      className="mt-1 w-full rounded-xl border border-slate-300 bg-white p-2.5 text-xs"
+                                    />
+                                  </label>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      handleSaveLegalPlateAndNotes(
+                                        op.id,
+                                        plateDrafts[op.id] ??
+                                          vehicle?.plate ??
+                                          "SIN PLACA",
+                                        legalNoteDrafts[op.id] ?? legal.notes
+                                      )
+                                    }
+                                    className="min-h-[40px] w-full rounded-xl border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-900 hover:bg-slate-100"
+                                  >
+                                    Guardar placa y nota
+                                  </button>
+                                </div>
+                              ) : (
+                                legal.notes && (
+                                  <p className="pt-1 text-[11px] text-slate-500">
+                                    Nota: {legal.notes}
+                                  </p>
+                                )
                               )}
                             </div>
                           ) : (
@@ -842,19 +1113,39 @@ export function DeliveryGateView({
                           )}
                         </div>
 
-                        <button
-                          type="button"
-                          disabled={!gate.canDeliver || !canLegal}
-                          onClick={() => handleCompleteDelivery(op)}
-                          className="inline-flex min-h-[48px] shrink-0 items-center justify-center gap-2 rounded-xl bg-slate-900 px-5 text-xs font-semibold text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-600"
-                        >
-                          {!gate.canDeliver || !canLegal ? (
-                            <Lock className="h-4 w-4" />
-                          ) : (
-                            <FileCheck2 className="h-4 w-4" />
+                        <div className="flex flex-wrap items-center gap-2 shrink-0">
+                          {canCancelOp && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setCancelTargetOp(op);
+                                setCancelReason("Cliente desistió");
+                                setCancelFundsAction(
+                                  "Devolver dinero al cliente"
+                                );
+                                setCancelNote("");
+                              }}
+                              className="inline-flex min-h-[48px] items-center justify-center gap-1.5 rounded-xl border border-rose-300 bg-white px-4 text-xs font-semibold text-rose-700 hover:bg-rose-50"
+                            >
+                              <Ban className="h-4 w-4" />
+                              Cancelar o cambiar carro
+                            </button>
                           )}
-                          Generar acta y entregar vehículo
-                        </button>
+
+                          <button
+                            type="button"
+                            disabled={!gate.canDeliver || !canLegal}
+                            onClick={() => handleCompleteDelivery(op)}
+                            className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-xl bg-slate-900 px-5 text-xs font-semibold text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-600"
+                          >
+                            {!gate.canDeliver || !canLegal ? (
+                              <Lock className="h-4 w-4" />
+                            ) : (
+                              <FileCheck2 className="h-4 w-4" />
+                            )}
+                            Generar acta y entregar vehículo
+                          </button>
+                        </div>
                       </div>
                     </div>
                   )}
@@ -935,9 +1226,11 @@ export function DeliveryGateView({
                             >
                               Taller {doneCount}/5
                             </span>
-                            <span className="tabular-nums">
-                              Gastos: {formatUsd(expensesSum)}
-                            </span>
+                            {showCosts && (
+                              <span className="tabular-nums">
+                                Gastos: {formatUsd(expensesSum)}
+                              </span>
+                            )}
                             <span>{v.location}</span>
                           </div>
                         </div>
@@ -1007,12 +1300,18 @@ export function DeliveryGateView({
                           )}
 
                           <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2.5 text-xs text-slate-600 tabular-nums">
-                            <span>
-                              Gastos de taller:{" "}
-                              <strong className="font-bold text-slate-900">
-                                {formatUsd(expensesSum)}
-                              </strong>
-                            </span>
+                            {showCosts ? (
+                              <span>
+                                Gastos de taller:{" "}
+                                <strong className="font-bold text-slate-900">
+                                  {formatUsd(expensesSum)}
+                                </strong>
+                              </span>
+                            ) : (
+                              <span className="text-[11px] text-slate-500">
+                                Marca los 5 puntos para habilitar la aprobación.
+                              </span>
+                            )}
                             {pdi && canWorkshop && !pdi.approved && (
                               <div className="flex flex-col items-end gap-1">
                                 <button
@@ -1212,10 +1511,14 @@ export function DeliveryGateView({
         open={expenseVehicleId !== null}
         onClose={() => setExpenseVehicleId(null)}
         title="Registrar gasto del vehículo"
-        subtitle="Este monto se suma automáticamente al costo del vehículo."
+        subtitle={
+          showCosts
+            ? "Este monto se suma automáticamente al costo del vehículo."
+            : "El gasto quedará registrado en Administración para el cálculo interno."
+        }
       >
         <form onSubmit={handleSubmitExpense} className="space-y-4">
-          <div className="grid gap-3 sm:grid-cols-2">
+          <div className="grid gap-3 sm:grid-cols-3">
             <label className="space-y-1 text-xs">
               <span className="font-semibold text-slate-700">Tipo</span>
               <select
@@ -1226,13 +1529,17 @@ export function DeliveryGateView({
                 <option value="Preparación y taller">
                   Preparación y taller
                 </option>
-                <option value="Legal">Trámites legales</option>
-                <option value="Operativo">Gasto operativo</option>
+                {currentUser.role !== "pdi" && (
+                  <>
+                    <option value="Legal">Trámites legales</option>
+                    <option value="Operativo">Gasto operativo</option>
+                  </>
+                )}
               </select>
             </label>
 
             <label className="space-y-1 text-xs">
-              <span className="font-semibold text-slate-700">Monto (USD)</span>
+              <span className="font-semibold text-slate-700">Monto (USD) *</span>
               <input
                 type="number"
                 step="0.01"
@@ -1240,6 +1547,17 @@ export function DeliveryGateView({
                 required
                 value={expAmount}
                 onChange={(e) => setExpAmount(e.target.value)}
+                className="field-control min-h-[44px] w-full rounded-xl border border-slate-300 px-3 text-xs font-bold tabular-nums"
+              />
+            </label>
+
+            <label className="space-y-1 text-xs">
+              <span className="font-semibold text-slate-700">Fecha *</span>
+              <input
+                type="date"
+                required
+                value={expDate}
+                onChange={(e) => setExpDate(e.target.value)}
                 className="field-control min-h-[44px] w-full rounded-xl border border-slate-300 px-3 text-xs tabular-nums"
               />
             </label>
@@ -1258,7 +1576,7 @@ export function DeliveryGateView({
 
           <label className="block space-y-1 text-xs">
             <span className="font-semibold text-slate-700">
-              Trabajo realizado
+              Concepto / trabajo realizado *
             </span>
             <input
               type="text"
@@ -1288,7 +1606,238 @@ export function DeliveryGateView({
         </form>
       </NativeDialog>
 
-      {/* Modal: Acta de Entrega Formal */}
+      {/* Modal: Registrar Abono Rápido en Entrega */}
+      <NativeDialog
+        open={quickPayOpId !== null}
+        onClose={() => setQuickPayOpId(null)}
+        title="Registrar abono parcial o restante"
+        subtitle="Se acumula junto a los pagos previos hasta cubrir el 100% requerido."
+        maxWidthClass="md:max-w-md"
+      >
+        <form onSubmit={handleQuickPaySubmit} className="space-y-4">
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label className="space-y-1 text-xs">
+              <span className="font-semibold text-slate-700">Moneda</span>
+              <select
+                value={quickPayCurrency}
+                onChange={(e) =>
+                  setQuickPayCurrency(
+                    e.target.value === "LOCAL" ? "LOCAL" : "USD"
+                  )
+                }
+                className="min-h-[44px] w-full rounded-xl border border-slate-300 bg-white px-3 text-xs"
+              >
+                <option value="USD">Dólares (USD)</option>
+                <option value="LOCAL">
+                  {state.policy.localCurrencyLabel} (Tasa{" "}
+                  {state.policy.exchangeRateLocalPerUsd})
+                </option>
+              </select>
+            </label>
+            <label className="space-y-1 text-xs">
+              <span className="font-semibold text-slate-700">Monto</span>
+              <input
+                type="number"
+                step="0.01"
+                min="1"
+                required
+                value={quickPayAmount}
+                onChange={(e) => setQuickPayAmount(e.target.value)}
+                className="field-control min-h-[44px] w-full rounded-xl border border-slate-300 px-3 text-xs font-bold tabular-nums"
+              />
+            </label>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label className="space-y-1 text-xs">
+              <span className="font-semibold text-slate-700">Método</span>
+              <select
+                value={quickPayMethod}
+                onChange={(e) => setQuickPayMethod(e.target.value)}
+                className="min-h-[44px] w-full rounded-xl border border-slate-300 bg-white px-3 text-xs"
+              >
+                <option value="Efectivo en caja">Efectivo en caja</option>
+                <option value="Transferencia USD">Transferencia USD</option>
+                <option value="Zelle / USD">Zelle / USD</option>
+                <option value="Transferencia Bancaria Bs">
+                  Transferencia Bancaria Bs
+                </option>
+              </select>
+            </label>
+            <label className="space-y-1 text-xs">
+              <span className="font-semibold text-slate-700">Referencia</span>
+              <input
+                required
+                value={quickPayRef}
+                onChange={(e) => setQuickPayRef(e.target.value)}
+                className="field-control min-h-[44px] w-full rounded-xl border border-slate-300 px-3 font-mono text-xs"
+              />
+            </label>
+          </div>
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setQuickPayOpId(null)}
+              className="min-h-[44px] rounded-xl border border-slate-200 px-4 text-xs font-semibold text-slate-700"
+            >
+              Cancelar
+            </button>
+            <button
+              type="submit"
+              className="min-h-[44px] rounded-xl bg-slate-900 px-4 text-xs font-semibold text-white hover:bg-slate-800"
+            >
+              Confirmar abono
+            </button>
+          </div>
+        </form>
+      </NativeDialog>
+
+      {/* Modal: Rechazar Pago */}
+      <NativeDialog
+        open={rejectPayTarget !== null}
+        onClose={() => setRejectPayTarget(null)}
+        title="Indica el motivo del rechazo"
+        maxWidthClass="md:max-w-md"
+      >
+        <form onSubmit={handleRejectPaymentSubmit} className="space-y-4">
+          <label className="block text-xs">
+            <span className="font-semibold text-slate-700">
+              Motivo del rechazo *
+            </span>
+            <input
+              required
+              minLength={3}
+              value={rejectReason}
+              onChange={(e) => setRejectReason(e.target.value)}
+              placeholder="Ej. Referencia no recibida en banco"
+              className="field-control mt-1 min-h-[44px] w-full rounded-xl border border-slate-300 px-3 text-xs"
+            />
+          </label>
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setRejectPayTarget(null)}
+              className="min-h-[44px] rounded-xl border border-slate-200 px-4 text-xs font-semibold text-slate-700"
+            >
+              Cancelar
+            </button>
+            <button
+              type="submit"
+              className="min-h-[44px] rounded-xl bg-rose-600 px-4 text-xs font-semibold text-white hover:bg-rose-700"
+            >
+              Rechazar pago
+            </button>
+          </div>
+        </form>
+      </NativeDialog>
+
+      {/* Modal: Cancelar o Cambiar Carro */}
+      <NativeDialog
+        open={cancelTargetOp !== null}
+        onClose={() => setCancelTargetOp(null)}
+        title="Cancelar operación o cambiar vehículo"
+        subtitle={
+          cancelTargetOp
+            ? `${cancelTargetOp.id} · ${cancelTargetOp.customerName}`
+            : undefined
+        }
+        maxWidthClass="md:max-w-lg"
+      >
+        {cancelTargetOp && (
+          <form onSubmit={handleConfirmCancelOp} className="space-y-4">
+            <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
+              El vehículo pasará inmediatamente a <strong>Disponible</strong> y
+              se cancelarán las cuotas pendientes de esta operación.
+            </div>
+            <label className="block text-xs">
+              <span className="font-semibold text-slate-700">Motivo *</span>
+              <select
+                required
+                value={cancelReason}
+                onChange={(e) =>
+                  setCancelReason(e.target.value as CancellationReason)
+                }
+                className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-300 bg-white px-3 text-xs font-semibold"
+              >
+                {CANCELLATION_REASONS.map((r) => (
+                  <option key={r} value={r}>
+                    {r}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            {state.payments.some(
+              (p) =>
+                p.operationId === cancelTargetOp.id &&
+                p.kind !== "desembolso_bancario" &&
+                p.status !== "Rechazado" &&
+                p.status !== "Devuelto"
+            ) && (
+              <div className="space-y-2 text-xs">
+                <span className="font-semibold text-slate-700">
+                  Destino del dinero abonado *
+                </span>
+                <div className="grid gap-2 sm:grid-cols-2">
+                  {(
+                    [
+                      "Devolver dinero al cliente",
+                      "Dejar como saldo a favor",
+                    ] as const
+                  ).map((opt) => (
+                    <label
+                      key={opt}
+                      className={`flex min-h-[44px] cursor-pointer items-center justify-center rounded-xl border px-3 text-xs font-semibold ${
+                        cancelFundsAction === opt
+                          ? "border-slate-900 bg-slate-900 text-white"
+                          : "border-slate-200 bg-white text-slate-700"
+                      }`}
+                    >
+                      <input
+                        type="radio"
+                        name="delivCancelFunds"
+                        checked={cancelFundsAction === opt}
+                        onChange={() => setCancelFundsAction(opt)}
+                        className="sr-only"
+                      />
+                      {opt}
+                    </label>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <label className="block text-xs">
+              <span className="font-semibold text-slate-700">
+                Nota adicional (opcional)
+              </span>
+              <textarea
+                rows={2}
+                value={cancelNote}
+                onChange={(e) => setCancelNote(e.target.value)}
+                className="mt-1 w-full rounded-xl border border-slate-300 p-2.5 text-xs"
+              />
+            </label>
+
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setCancelTargetOp(null)}
+                className="min-h-[44px] rounded-xl border border-slate-200 px-4 text-xs font-semibold text-slate-700"
+              >
+                Volver
+              </button>
+              <button
+                type="submit"
+                className="min-h-[44px] rounded-xl bg-rose-600 px-4 text-xs font-semibold text-white hover:bg-rose-700"
+              >
+                Confirmar y liberar carro
+              </button>
+            </div>
+          </form>
+        )}
+      </NativeDialog>
+
+      {/* Modal: Acta de Entrega Formal (Imprimible limpio) */}
       <NativeDialog
         open={actaOperation !== undefined}
         onClose={() => setActaOpId(null)}
@@ -1299,6 +1848,7 @@ export function DeliveryGateView({
             : undefined
         }
         maxWidthClass="md:max-w-2xl"
+        printable
       >
         {actaOperation &&
           (() => {
@@ -1356,9 +1906,19 @@ export function DeliveryGateView({
                   <div>
                     <span className="text-slate-500">Forma de pago:</span>
                     <div className="font-bold text-slate-900 tabular-nums">
-                      {actaOperation.paymentMode} · Total{" "}
-                      {formatUsd(actaOperation.finalPriceUsd)}
+                      {actaOperation.paymentMode}
+                      {actaOperation.bankEntityName
+                        ? ` (${actaOperation.bankEntityName})`
+                        : ""}{" "}
+                      · Total {formatUsd(actaOperation.finalPriceUsd)}
                     </div>
+                    {actaOperation.tradeIn && (
+                      <div className="text-[11px] text-blue-800 tabular-nums">
+                        Retoma: {actaOperation.tradeIn.brand}{" "}
+                        {actaOperation.tradeIn.model} (-
+                        {formatUsd(actaOperation.tradeInValueUsd)})
+                      </div>
+                    )}
                     <div className="text-[11px] text-slate-500 tabular-nums">
                       Fecha de entrega:{" "}
                       {actaOperation.deliveredAt?.slice(0, 10) ?? "Hoy"}

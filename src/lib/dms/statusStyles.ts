@@ -27,12 +27,14 @@ export const PAYMENT_STATUS_BADGE: Record<PaymentRecord["status"], string> = {
   "Pendiente de Verificación": "border-amber-300 bg-amber-100 text-amber-800",
   Verificado: "border-emerald-300 bg-emerald-100 text-emerald-800",
   Rechazado: "border-rose-300 bg-rose-100 text-rose-800",
+  Devuelto: "border-slate-300 bg-slate-200 text-slate-700",
 };
 
 export const COMMISSION_STATUS_BADGE: Record<CommissionRecord["status"], string> = {
   Proyectada: "border-amber-300 bg-amber-100 text-amber-800",
-  "Aprobada para pago": "border-emerald-300 bg-emerald-100 text-emerald-800",
+  "Aprobada para pago": "border-blue-300 bg-blue-100 text-blue-800",
   Pagada: "border-emerald-300 bg-emerald-100 text-emerald-800",
+  Cancelada: "border-slate-300 bg-slate-100 text-slate-500",
 };
 
 export const LEAD_STAGE_CARD_STYLE: Record<LeadStage, string> = {
@@ -71,5 +73,6 @@ export const AUDIT_CATEGORY_BADGE: Record<AuditCategory, string> = {
 export function paymentStatusLabel(status: PaymentRecord["status"]): string {
   if (status === "Pendiente de Verificación") return "Pendiente por confirmar";
   if (status === "Verificado") return "Confirmado";
+  if (status === "Devuelto") return "Devuelto al cliente";
   return "Rechazado";
 }

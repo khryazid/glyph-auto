@@ -4,23 +4,30 @@ import { useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   ArrowRight,
+  Ban,
   Car,
+  Download,
   Lock,
   Plus,
   Search,
+  Unlock,
 } from "lucide-react";
 import { HorizontalScrollStrip } from "@/components/HorizontalScrollStrip";
 import { ListPaginationBar } from "@/components/ListPaginationBar";
 import { NativeDialog } from "@/components/NativeDialog";
 import { SlideOverDrawer } from "@/components/SlideOverDrawer";
+import { exportInventoryToCsv } from "@/lib/dms/csv";
 import { pluralize } from "@/lib/dms/format";
 import { formatLocal, formatUsd, usdToLocal } from "@/lib/dms/money";
-import { consultarVehiculos } from "@/lib/dms/queries";
+import { consultarVehiculos, filtrarVehiculos } from "@/lib/dms/queries";
 import {
   canAddVehicleExpense,
+  canCancelOperations,
   canCreateVehicle,
   canEditPdi,
+  canEditVehicleDetails,
   canEditVehiclePrice,
+  canReleaseReservation,
   canUseQuoter,
   canViewFinancialCosts,
   projectVehicleForRole,
@@ -28,18 +35,24 @@ import {
 import { ALLOWED_VEHICLE_TRANSITIONS } from "@/lib/dms/rules";
 import {
   addVehicleExpenseService,
+  cancelOperationOrReservationService,
   createVehicleService,
+  releaseReservationService,
   transitionVehicleStatusService,
-  updateVehiclePriceService,
+  updateVehicleDetailsService,
 } from "@/lib/dms/service";
 import { VEHICLE_STATUS_BADGE } from "@/lib/dms/statusStyles";
 import {
+  CANCELLATION_REASONS,
   type BodyType,
+  type CancellationFundsAction,
+  type CancellationReason,
   type DmsState,
   type ExpenseKind,
   type RoleProjectedVehicle,
   type UserProfile,
   type VehicleCondition,
+  type VehicleOwnership,
   type VehicleStatus,
 } from "@/lib/dms/types";
 import type { ModulePreset } from "./DmsApp";
@@ -85,14 +98,51 @@ export function InventoryView({
   const [search, setSearch] = useState("");
   const [pagina, setPagina] = useState(1);
   const [mobileBatches, setMobileBatches] = useState(1);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(
+    initialPreset?.focusVehicleId ?? null
+  );
   const listTopRef = useRef<HTMLElement>(null);
 
-  const [priceDraft, setPriceDraft] = useState("");
+  const initialFocusVehicle = initialPreset?.focusVehicleId
+    ? state.vehicles.find((v) => v.id === initialPreset.focusVehicleId)
+    : undefined;
+
+  const [priceDraft, setPriceDraft] = useState(
+    initialFocusVehicle?.listPriceUsd ?? ""
+  );
+  const [locDraft, setLocDraft] = useState(
+    initialFocusVehicle?.location ?? ""
+  );
+  const [plateDraft, setPlateDraft] = useState(
+    initialFocusVehicle?.plate ?? ""
+  );
+  const [kmDraft, setKmDraft] = useState(
+    initialFocusVehicle ? String(initialFocusVehicle.mileageKm) : "0"
+  );
+  const [ownershipDraft, setOwnershipDraft] = useState<VehicleOwnership>(
+    initialFocusVehicle?.ownershipType ?? "Propio"
+  );
+  const [consignorDraft, setConsignorDraft] = useState(
+    initialFocusVehicle?.consignorName ?? ""
+  );
+  const [payoutDraft, setPayoutDraft] = useState(
+    initialFocusVehicle?.consignorPayoutUsd ?? ""
+  );
   const [expKind, setExpKind] = useState<ExpenseKind>("Preparación y taller");
   const [expDesc, setExpDesc] = useState("");
   const [expAmount, setExpAmount] = useState("");
+  const [expDate, setExpDate] = useState(() =>
+    new Date().toISOString().slice(0, 10)
+  );
   const [expKey, setExpKey] = useState(0);
+
+  const [cancelModalOpen, setCancelModalOpen] = useState(false);
+  const [cancelReason, setCancelReason] = useState<CancellationReason>(
+    "Cliente desistió"
+  );
+  const [cancelFundsAction, setCancelFundsAction] =
+    useState<CancellationFundsAction>("Devolver dinero al cliente");
+  const [cancelNote, setCancelNote] = useState("");
 
   const [createOpen, setCreateOpen] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
@@ -110,6 +160,9 @@ export function InventoryView({
   const [nStatus, setNStatus] = useState<"En Tránsito" | "En preparación">(
     "En preparación"
   );
+  const [nOwnership, setNOwnership] = useState<VehicleOwnership>("Propio");
+  const [nConsignorName, setNConsignorName] = useState("");
+  const [nConsignorPayout, setNConsignorPayout] = useState("");
   const [nAcqCost, setNAcqCost] = useState("");
   const [nListPrice, setNListPrice] = useState("");
   const [nNotes, setNNotes] = useState("");
@@ -190,6 +243,26 @@ export function InventoryView({
     );
   }, [selectedId, state.vehicles, state.expenses, currentUser.role, state.referenceNowIso]);
 
+  const selectedOperation = useMemo(() => {
+    if (!selectedItem?.vehicle.soldOperationId) return null;
+    return (
+      state.operations.find(
+        (o) => o.id === selectedItem.vehicle.soldOperationId && !o.cancelledAt
+      ) ?? null
+    );
+  }, [selectedItem, state.operations]);
+
+  const selectedHasClientPayments = useMemo(() => {
+    if (!selectedOperation) return false;
+    return state.payments.some(
+      (p) =>
+        p.operationId === selectedOperation.id &&
+        p.kind !== "desembolso_bancario" &&
+        p.status !== "Rechazado" &&
+        p.status !== "Devuelto"
+    );
+  }, [selectedOperation, state.payments]);
+
   const resetPaging = () => {
     setPagina(1);
     setMobileBatches(1);
@@ -206,7 +279,29 @@ export function InventoryView({
   const openDetail = (item: RoleProjectedVehicle) => {
     setSelectedId(item.vehicle.id);
     setPriceDraft(item.vehicle.listPriceUsd);
+    setLocDraft(item.vehicle.location);
+    setPlateDraft(item.vehicle.plate);
+    setKmDraft(String(item.vehicle.mileageKm));
+    setOwnershipDraft(item.vehicle.ownershipType);
+    setConsignorDraft(item.vehicle.consignorName ?? "");
+    setPayoutDraft(item.vehicle.consignorPayoutUsd ?? "");
     setExpKind("Preparación y taller");
+    setExpDate(new Date().toISOString().slice(0, 10));
+  };
+
+  const handleExportCsv = () => {
+    const items = filtrarVehiculos(state, currentUser, {
+      busqueda: search,
+      filtros: {
+        pestana,
+        estado: pestana === "entregados" ? "Todos" : statusFilter,
+        carroceria: bodyFilter,
+        soloEnvejecidos: pestana === "entregados" ? false : soloEnvejecidos,
+      },
+      ordenarPor: soloEnvejecidos ? "antiguedad_desc" : undefined,
+    });
+    exportInventoryToCsv(items, state, currentUser.role);
+    onNotify(`Archivo CSV descargado (${items.length} vehículos).`);
   };
 
   const handleTransition = (vehicleId: string, nextStatus: VehicleStatus) => {
@@ -221,12 +316,49 @@ export function InventoryView({
     }
   };
 
-  const handleUpdatePrice = (e: React.FormEvent) => {
+  const handleReleaseReservation = (vehicleId: string) => {
+    try {
+      releaseReservationService(currentUser, vehicleId);
+      onNotify("Apartado liberado: el vehículo vuelve a estar Disponible.");
+    } catch (err) {
+      onNotify(
+        err instanceof Error ? err.message : "No se pudo liberar el apartado.",
+        true
+      );
+    }
+  };
+
+  const handleUpdateDetails = (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedItem) return;
     try {
-      updateVehiclePriceService(currentUser, selectedItem.vehicle.id, priceDraft);
-      onNotify("Precio de venta actualizado.");
+      updateVehicleDetailsService(currentUser, selectedItem.vehicle.id, {
+        location: locDraft,
+        plate: plateDraft,
+        mileageKm: Number(kmDraft) || 0,
+      });
+      onNotify("Datos operativos del vehículo guardados.");
+    } catch (err) {
+      onNotify(
+        err instanceof Error ? err.message : "No se pudo actualizar la ficha.",
+        true
+      );
+    }
+  };
+
+  const handleUpdatePriceAndOwnership = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedItem) return;
+    try {
+      updateVehicleDetailsService(currentUser, selectedItem.vehicle.id, {
+        listPriceUsd: priceDraft || selectedItem.vehicle.listPriceUsd,
+        ownershipType: ownershipDraft,
+        consignorName:
+          ownershipDraft === "En consignación" ? consignorDraft : null,
+        consignorPayoutUsd:
+          ownershipDraft === "En consignación" ? payoutDraft : null,
+      });
+      onNotify("Precio y condición de propiedad actualizados.");
     } catch (err) {
       onNotify(
         err instanceof Error ? err.message : "Error al actualizar precio.",
@@ -245,14 +377,41 @@ export function InventoryView({
         category: expKind,
         description: expDesc,
         amountUsd: expAmount,
+        expenseDate: expDate,
       });
       setExpDesc("");
       setExpAmount("");
       setExpKey((prev) => prev + 1);
-      onNotify("Gasto sumado al vehículo.");
+      onNotify("Gasto registrado y sumado al vehículo.");
     } catch (err) {
       onNotify(
         err instanceof Error ? err.message : "Error al registrar gasto.",
+        true
+      );
+    }
+  };
+
+  const handleConfirmCancelOperation = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedItem) return;
+    try {
+      cancelOperationOrReservationService(currentUser, {
+        vehicleId: selectedItem.vehicle.id,
+        operationId: selectedOperation?.id ?? null,
+        reason: cancelReason,
+        fundsAction: selectedHasClientPayments
+          ? cancelFundsAction
+          : "Sin pagos",
+        note: cancelNote,
+      });
+      setCancelModalOpen(false);
+      setCancelNote("");
+      onNotify(
+        "Operación cancelada: el vehículo quedó Disponible y se registró en el Historial."
+      );
+    } catch (err) {
+      onNotify(
+        err instanceof Error ? err.message : "No se pudo cancelar la operación.",
         true
       );
     }
@@ -275,7 +434,17 @@ export function InventoryView({
         mileageKm: Number(nKm) || 0,
         location: nLocation,
         initialStatus: nStatus,
-        acquisitionCostUsd: showCosts ? nAcqCost : "0",
+        ownershipType: nOwnership,
+        consignorName:
+          nOwnership === "En consignación" ? nConsignorName : undefined,
+        consignorPayoutUsd:
+          nOwnership === "En consignación"
+            ? showCosts
+              ? nConsignorPayout
+              : "0"
+            : undefined,
+        acquisitionCostUsd:
+          showCosts && nOwnership === "Propio" ? nAcqCost : "0",
         listPriceUsd: nListPrice,
         notes: nNotes,
       });
@@ -286,11 +455,21 @@ export function InventoryView({
       setNVin("");
       setNPlate("");
       setNAcqCost("");
+      setNConsignorName("");
+      setNConsignorPayout("");
+      setNOwnership("Propio");
       setNListPrice("");
       setNNotes("");
       setCreateOpen(false);
       setPestana("activos");
-      setSelectedId(created.id);
+      openDetail(
+        projectVehicleForRole(
+          created,
+          state.expenses,
+          currentUser.role,
+          state.referenceNowIso
+        )
+      );
       onNotify(
         `Vehículo ${created.stockCode} registrado con serial ${created.vin}.`
       );
@@ -319,19 +498,30 @@ export function InventoryView({
             </p>
           </div>
 
-          {canCreateVehicle(currentUser.role) && (
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={() => {
-                setCreateError(null);
-                setCreateOpen(true);
-              }}
-              className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-slate-900 px-4 text-xs font-semibold text-white hover:bg-slate-800 transition-colors"
+              onClick={handleExportCsv}
+              className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 text-xs font-semibold text-slate-800 hover:bg-slate-50 transition-colors"
             >
-              <Plus className="h-4 w-4" />
-              <span>Agregar vehículo</span>
+              <Download className="h-4 w-4" />
+              <span>Descargar CSV</span>
             </button>
-          )}
+
+            {canCreateVehicle(currentUser.role) && (
+              <button
+                type="button"
+                onClick={() => {
+                  setCreateError(null);
+                  setCreateOpen(true);
+                }}
+                className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-slate-900 px-4 text-xs font-semibold text-white hover:bg-slate-800 transition-colors"
+              >
+                <Plus className="h-4 w-4" />
+                <span>Agregar vehículo</span>
+              </button>
+            )}
+          </div>
         </div>
 
         {/* Pestañas claras: En patio y proceso vs Historial de entregados */}
@@ -496,9 +686,16 @@ export function InventoryView({
                   >
                     <div className="space-y-2.5">
                       <div className="flex items-center justify-between gap-2">
-                        <span className="rounded bg-slate-100 px-2 py-0.5 font-mono text-[10px] font-bold text-slate-700">
-                          {v.stockCode}
-                        </span>
+                        <div className="flex items-center gap-1.5">
+                          <span className="rounded bg-slate-100 px-2 py-0.5 font-mono text-[10px] font-bold text-slate-700">
+                            {v.stockCode}
+                          </span>
+                          {v.ownershipType === "En consignación" && (
+                            <span className="rounded-full border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[10px] font-semibold text-indigo-800">
+                              Consignación
+                            </span>
+                          )}
+                        </div>
                         <span
                           className={`shrink-0 whitespace-nowrap rounded-full border px-2.5 py-0.5 text-[10px] font-semibold ${VEHICLE_STATUS_BADGE[v.status]}`}
                         >
@@ -632,6 +829,11 @@ export function InventoryView({
                                 <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] font-bold text-slate-700">
                                   {v.stockCode}
                                 </span>
+                                {v.ownershipType === "En consignación" && (
+                                  <span className="rounded-full border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[10px] font-semibold text-indigo-800">
+                                    En consignación
+                                  </span>
+                                )}
                                 <span className="font-bold text-slate-900">
                                   {v.brand} {v.model} ({v.year})
                                 </span>
@@ -818,11 +1020,20 @@ export function InventoryView({
                     {selectedItem.vehicle.mileageKm.toLocaleString("es-VE")} km ·{" "}
                     {selectedItem.vehicle.location}
                   </div>
-                  <div className="mt-1.5">
+                  <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
                     <span
                       className={`inline-flex rounded-full border px-2.5 py-0.5 text-[10px] font-semibold ${VEHICLE_STATUS_BADGE[selectedItem.vehicle.status]}`}
                     >
                       {selectedItem.vehicle.status}
+                    </span>
+                    <span
+                      className={`inline-flex rounded-full border px-2.5 py-0.5 text-[10px] font-semibold ${
+                        selectedItem.vehicle.ownershipType === "En consignación"
+                          ? "border-indigo-200 bg-indigo-50 text-indigo-800"
+                          : "border-slate-200 bg-white text-slate-700"
+                      }`}
+                    >
+                      {selectedItem.vehicle.ownershipType}
                     </span>
                   </div>
                 </div>
@@ -845,8 +1056,108 @@ export function InventoryView({
               </div>
             </div>
 
-            {ALLOWED_VEHICLE_TRANSITIONS[selectedItem.vehicle.status].length >
-              0 && (
+            {/* Datos operativos editables según cargo (Dueño, Gerente, Taller, Trámites) */}
+            {canEditVehicleDetails(currentUser.role) && (
+              <form
+                key={`ops-${selectedItem.vehicle.id}`}
+                onSubmit={handleUpdateDetails}
+                className="rounded-xl border border-slate-200 bg-white p-3.5 space-y-2.5"
+              >
+                <div className="text-xs font-bold text-slate-900">
+                  Ubicación, placa y kilometraje
+                </div>
+                <div className="grid gap-2.5 sm:grid-cols-3">
+                  <label className="text-[11px]">
+                    <span className="font-semibold text-slate-600">
+                      Ubicación
+                    </span>
+                    <input
+                      value={locDraft}
+                      onChange={(e) => setLocDraft(e.target.value)}
+                      className="mt-1 min-h-[40px] w-full rounded-lg border border-slate-300 px-2.5 text-xs"
+                    />
+                  </label>
+                  <label className="text-[11px]">
+                    <span className="font-semibold text-slate-600">Placa</span>
+                    <input
+                      value={plateDraft}
+                      onChange={(e) => setPlateDraft(e.target.value)}
+                      className="mt-1 min-h-[40px] w-full rounded-lg border border-slate-300 px-2.5 font-mono text-xs uppercase"
+                    />
+                  </label>
+                  <label className="text-[11px]">
+                    <span className="font-semibold text-slate-600">
+                      Kilometraje
+                    </span>
+                    <input
+                      type="number"
+                      min="0"
+                      value={kmDraft}
+                      onChange={(e) => setKmDraft(e.target.value)}
+                      className="mt-1 min-h-[40px] w-full rounded-lg border border-slate-300 px-2.5 text-xs tabular-nums"
+                    />
+                  </label>
+                </div>
+                <div className="flex justify-end">
+                  <button
+                    type="submit"
+                    className="min-h-[38px] rounded-xl border border-slate-300 bg-slate-50 px-3.5 text-xs font-semibold text-slate-800 hover:bg-slate-100"
+                  >
+                    Guardar ficha
+                  </button>
+                </div>
+              </form>
+            )}
+
+            {/* Liberar apartado o Cancelar operación */}
+            {(selectedItem.vehicle.status === "Reservado" ||
+              selectedItem.vehicle.status === "Vendido (En Trámite)") && (
+              <div className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 p-3">
+                {selectedItem.vehicle.status === "Reservado" &&
+                  canReleaseReservation(
+                    currentUser.role,
+                    selectedItem.vehicle,
+                    currentUser.advisorId
+                  ) && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleReleaseReservation(selectedItem.vehicle.id)
+                      }
+                      className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border border-blue-300 bg-blue-50 px-3.5 text-xs font-semibold text-blue-900 hover:bg-blue-100"
+                    >
+                      <Unlock className="h-3.5 w-3.5" />
+                      Liberar apartado
+                    </button>
+                  )}
+
+                {canCancelOperations(currentUser.role) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCancelReason("Cliente desistió");
+                      setCancelFundsAction("Devolver dinero al cliente");
+                      setCancelNote("");
+                      setCancelModalOpen(true);
+                    }}
+                    className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border border-rose-300 bg-rose-50 px-3.5 text-xs font-semibold text-rose-800 hover:bg-rose-100"
+                  >
+                    <Ban className="h-3.5 w-3.5" />
+                    Cancelar o cambiar carro
+                  </button>
+                )}
+              </div>
+            )}
+
+            {ALLOWED_VEHICLE_TRANSITIONS[selectedItem.vehicle.status].filter(
+              (nextSt) =>
+                nextSt !== "Vendido (En Trámite)" &&
+                nextSt !== "Entregado" &&
+                !(
+                  selectedItem.vehicle.status === "Vendido (En Trámite)" &&
+                  nextSt === "Disponible"
+                )
+            ).length > 0 && (
               <div className="rounded-xl border border-slate-200 bg-white p-3.5 flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs font-semibold text-slate-700">
                   Siguiente paso permitido:
@@ -857,7 +1168,9 @@ export function InventoryView({
                   ].map((nextSt) => {
                     if (
                       nextSt === "Vendido (En Trámite)" ||
-                      nextSt === "Entregado"
+                      nextSt === "Entregado" ||
+                      (selectedItem.vehicle.status === "Vendido (En Trámite)" &&
+                        nextSt === "Disponible")
                     ) {
                       return null;
                     }
@@ -890,11 +1203,22 @@ export function InventoryView({
                   <h3 className="text-xs font-bold uppercase tracking-wide text-slate-600">
                     Resumen financiero interno
                   </h3>
-                  {canEditVehiclePrice(currentUser.role) && (
-                    <form
-                      onSubmit={handleUpdatePrice}
-                      className="flex items-center gap-1.5"
-                    >
+                  {selectedItem.financials.isConsignment && (
+                    <span className="text-[11px] font-semibold text-indigo-800">
+                      Propietario: {selectedItem.vehicle.consignorName}
+                    </span>
+                  )}
+                </div>
+
+                {canEditVehiclePrice(currentUser.role) && (
+                  <form
+                    onSubmit={handleUpdatePriceAndOwnership}
+                    className="grid gap-2.5 rounded-xl border border-slate-200 bg-slate-50/70 p-3 sm:grid-cols-2"
+                  >
+                    <label className="text-[11px]">
+                      <span className="font-semibold text-slate-600">
+                        Precio de venta (USD)
+                      </span>
                       <input
                         type="number"
                         step="0.01"
@@ -902,22 +1226,70 @@ export function InventoryView({
                         aria-label="Editar precio de venta USD"
                         value={priceDraft}
                         onChange={(e) => setPriceDraft(e.target.value)}
-                        className="min-h-[40px] w-28 rounded-lg border border-slate-300 px-2.5 text-xs font-bold tabular-nums"
+                        className="mt-1 min-h-[40px] w-full rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-bold tabular-nums"
                       />
+                    </label>
+                    <label className="text-[11px]">
+                      <span className="font-semibold text-slate-600">
+                        Propiedad del carro
+                      </span>
+                      <select
+                        value={ownershipDraft}
+                        onChange={(e) =>
+                          setOwnershipDraft(e.target.value as VehicleOwnership)
+                        }
+                        className="mt-1 min-h-[40px] w-full rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-semibold"
+                      >
+                        <option value="Propio">Propio</option>
+                        <option value="En consignación">En consignación</option>
+                      </select>
+                    </label>
+
+                    {ownershipDraft === "En consignación" && (
+                      <>
+                        <label className="text-[11px]">
+                          <span className="font-semibold text-slate-600">
+                            Nombre del propietario *
+                          </span>
+                          <input
+                            required
+                            value={consignorDraft}
+                            onChange={(e) => setConsignorDraft(e.target.value)}
+                            className="mt-1 min-h-[40px] w-full rounded-lg border border-slate-300 bg-white px-2.5 text-xs"
+                          />
+                        </label>
+                        <label className="text-[11px]">
+                          <span className="font-semibold text-slate-600">
+                            Liquidación acordada (USD) *
+                          </span>
+                          <input
+                            required
+                            type="number"
+                            step="0.01"
+                            min="1"
+                            value={payoutDraft}
+                            onChange={(e) => setPayoutDraft(e.target.value)}
+                            className="mt-1 min-h-[40px] w-full rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-bold tabular-nums"
+                          />
+                        </label>
+                      </>
+                    )}
+
+                    <div className="sm:col-span-2 flex justify-end">
                       <button
                         type="submit"
-                        className="min-h-[40px] rounded-lg border border-slate-300 bg-slate-100 px-3 text-xs font-semibold text-slate-900 hover:bg-slate-200"
+                        className="min-h-[38px] rounded-xl bg-slate-900 px-3.5 text-xs font-semibold text-white hover:bg-slate-800"
                       >
-                        Cambiar precio
+                        Guardar precio / propiedad
                       </button>
-                    </form>
-                  )}
-                </div>
+                    </div>
+                  </form>
+                )}
 
                 <div className="grid grid-cols-2 gap-2.5">
                   <div className="rounded-xl bg-slate-50 p-3">
                     <div className="text-[11px] text-slate-500">
-                      Costo de compra
+                      {selectedItem.financials.baseCostLabel}
                     </div>
                     <div className="text-sm font-bold tabular-nums">
                       {formatUsd(selectedItem.financials.acquisitionCostUsd)}
@@ -941,7 +1313,9 @@ export function InventoryView({
                   </div>
                   <div className="rounded-xl bg-slate-900 p-3 text-white">
                     <div className="text-[11px] text-slate-300">
-                      Costo total y ganancia
+                      {selectedItem.financials.isConsignment
+                        ? "Liquidación + gastos y ganancia"
+                        : "Costo total y ganancia"}
                     </div>
                     <div className="text-sm font-bold tabular-nums">
                       {formatUsd(selectedItem.financials.totalRealCostUsd)}
@@ -957,7 +1331,7 @@ export function InventoryView({
               <div className="flex items-center gap-2.5 rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs text-slate-600">
                 <Lock className="h-4 w-4 shrink-0 text-slate-500" />
                 <span>
-                  Los costos internos y márgenes solo están disponibles para
+                  Los costos internos, montos de consignación y ganancias solo están disponibles para
                   Dirección, Gerencia y Administración.
                 </span>
               </div>
@@ -966,20 +1340,26 @@ export function InventoryView({
             {canAddVehicleExpense(currentUser.role) && (
               <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-3">
                 <h3 className="text-xs font-bold text-slate-900">
-                  Gastos asociados al vehículo ({selectedItem.expenses.length})
+                  {showCosts
+                    ? `Gastos asociados al vehículo (${selectedItem.expenses.length})`
+                    : "Cargar gasto de preparación o taller"}
                 </h3>
-                {selectedItem.expenses.length > 0 && (
+                {showCosts && selectedItem.expenses.length > 0 && (
                   <div className="space-y-1.5">
                     {selectedItem.expenses.map((exp) => (
                       <div
                         key={exp.id}
-                        className="flex items-center justify-between rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs"
+                        className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs"
                       >
-                        <div>
+                        <div className="min-w-0">
                           <span className="font-semibold">{exp.kind}:</span>{" "}
                           {exp.description}
+                          <div className="text-[10px] text-slate-400 tabular-nums">
+                            {exp.expenseDate ?? exp.createdAt.slice(0, 10)} ·{" "}
+                            {exp.addedByName}
+                          </div>
                         </div>
-                        <span className="font-bold tabular-nums">
+                        <span className="shrink-0 font-bold tabular-nums">
                           {formatUsd(exp.amountUsd)}
                         </span>
                       </div>
@@ -1020,17 +1400,25 @@ export function InventoryView({
                   />
                   <input
                     required
+                    type="date"
+                    aria-label="Fecha del gasto"
+                    value={expDate}
+                    onChange={(e) => setExpDate(e.target.value)}
+                    className="field-control min-h-[44px] rounded-xl border border-slate-300 bg-white px-3 text-xs tabular-nums"
+                  />
+                  <input
+                    required
                     minLength={2}
                     value={expDesc}
                     onChange={(e) => setExpDesc(e.target.value)}
-                    placeholder="Descripción del gasto..."
-                    className="field-control min-h-[44px] sm:col-span-2 rounded-xl border border-slate-300 bg-white px-3 text-xs"
+                    placeholder="Concepto del gasto..."
+                    className="field-control min-h-[44px] rounded-xl border border-slate-300 bg-white px-3 text-xs"
                   />
                   <button
                     type="submit"
                     className="min-h-[44px] sm:col-span-2 rounded-xl border border-slate-300 bg-white px-4 text-xs font-semibold text-slate-900 hover:bg-slate-100"
                   >
-                    Sumar gasto al vehículo
+                    Cargar gasto al vehículo
                   </button>
                 </form>
               </div>
@@ -1196,25 +1584,73 @@ export function InventoryView({
             </label>
           </div>
 
-          {showCosts ? (
-            <label className="text-xs">
+          <label className="text-xs sm:col-span-2">
+            <span className="font-semibold text-slate-700">
+              Propiedad del vehículo *
+            </span>
+            <select
+              value={nOwnership}
+              onChange={(e) => setNOwnership(e.target.value as VehicleOwnership)}
+              className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-300 bg-white px-3 text-xs font-semibold"
+            >
+              <option value="Propio">Propio (comprado por el concesionario)</option>
+              <option value="En consignación">
+                En consignación (de tercero / propietario)
+              </option>
+            </select>
+          </label>
+
+          {nOwnership === "En consignación" && (
+            <label className="text-xs sm:col-span-2">
               <span className="font-semibold text-slate-700">
-                Costo de compra (USD) *
+                Nombre del propietario (consignante) *
               </span>
               <input
                 required
-                type="number"
-                step="0.01"
-                min="1"
-                value={nAcqCost}
-                onChange={(e) => setNAcqCost(e.target.value)}
-                className="field-control mt-1 min-h-[44px] w-full rounded-xl border border-slate-300 px-3 text-xs font-bold tabular-nums"
+                minLength={2}
+                value={nConsignorName}
+                onChange={(e) => setNConsignorName(e.target.value)}
+                placeholder="Ej. María Fernanda Colmenares"
+                className="field-control mt-1 min-h-[44px] w-full rounded-xl border border-slate-300 px-3 text-xs"
               />
             </label>
+          )}
+
+          {showCosts ? (
+            nOwnership === "En consignación" ? (
+              <label className="text-xs">
+                <span className="font-semibold text-slate-700">
+                  Monto acordado a liquidar al dueño (USD) *
+                </span>
+                <input
+                  required
+                  type="number"
+                  step="0.01"
+                  min="1"
+                  value={nConsignorPayout}
+                  onChange={(e) => setNConsignorPayout(e.target.value)}
+                  className="field-control mt-1 min-h-[44px] w-full rounded-xl border border-slate-300 px-3 text-xs font-bold tabular-nums"
+                />
+              </label>
+            ) : (
+              <label className="text-xs">
+                <span className="font-semibold text-slate-700">
+                  Costo de compra (USD) *
+                </span>
+                <input
+                  required
+                  type="number"
+                  step="0.01"
+                  min="1"
+                  value={nAcqCost}
+                  onChange={(e) => setNAcqCost(e.target.value)}
+                  className="field-control mt-1 min-h-[44px] w-full rounded-xl border border-slate-300 px-3 text-xs font-bold tabular-nums"
+                />
+              </label>
+            )
           ) : (
             <div className="flex items-center rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-[11px] text-slate-500">
-              El costo de compra será cargado luego por Administración o
-              Dirección.
+              El monto interno será completado por Administración o Dirección.
             </div>
           )}
 
@@ -1256,6 +1692,109 @@ export function InventoryView({
               className="min-h-[44px] rounded-xl bg-slate-900 px-5 text-xs font-semibold text-white hover:bg-slate-800"
             >
               Guardar vehículo
+            </button>
+          </div>
+        </form>
+      </NativeDialog>
+
+      {/* Modal Cancelar operación o cambiar vehículo (Dueño / Gerente) */}
+      <NativeDialog
+        open={cancelModalOpen && Boolean(selectedItem)}
+        onClose={() => setCancelModalOpen(false)}
+        title="Cancelar operación o cambiar vehículo"
+        subtitle={
+          selectedItem
+            ? `${selectedItem.vehicle.brand} ${selectedItem.vehicle.model} (${selectedItem.vehicle.stockCode})`
+            : undefined
+        }
+        maxWidthClass="md:max-w-lg"
+      >
+        <form onSubmit={handleConfirmCancelOperation} className="space-y-4">
+          <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
+            El vehículo volverá automáticamente a estado <strong>Disponible</strong> y si había cuotas pendientes quedarán anuladas.
+          </div>
+
+          <label className="block text-xs">
+            <span className="font-semibold text-slate-700">
+              Motivo de cancelación *
+            </span>
+            <select
+              required
+              value={cancelReason}
+              onChange={(e) =>
+                setCancelReason(e.target.value as CancellationReason)
+              }
+              className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-300 bg-white px-3 text-xs font-semibold"
+            >
+              {CANCELLATION_REASONS.map((reason) => (
+                <option key={reason} value={reason}>
+                  {reason}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          {selectedHasClientPayments && (
+            <div className="space-y-2 text-xs">
+              <span className="font-semibold text-slate-700">
+                ¿Qué hacemos con el dinero abonado por el cliente? *
+              </span>
+              <div className="grid gap-2 sm:grid-cols-2">
+                {(
+                  [
+                    "Devolver dinero al cliente",
+                    "Dejar como saldo a favor",
+                  ] as const
+                ).map((opt) => (
+                  <label
+                    key={opt}
+                    className={`flex min-h-[44px] cursor-pointer items-center gap-2 rounded-xl border px-3 text-xs font-semibold ${
+                      cancelFundsAction === opt
+                        ? "border-slate-900 bg-slate-900 text-white"
+                        : "border-slate-200 bg-white text-slate-700"
+                    }`}
+                  >
+                    <input
+                      type="radio"
+                      name="cancelFunds"
+                      value={opt}
+                      checked={cancelFundsAction === opt}
+                      onChange={() => setCancelFundsAction(opt)}
+                      className="sr-only"
+                    />
+                    <span>{opt}</span>
+                  </label>
+                ))}
+              </div>
+            </div>
+          )}
+
+          <label className="block text-xs">
+            <span className="font-semibold text-slate-700">
+              Observación (opcional)
+            </span>
+            <textarea
+              rows={2}
+              value={cancelNote}
+              onChange={(e) => setCancelNote(e.target.value)}
+              placeholder="Ej. El cliente eligió otro color o modelo disponible..."
+              className="mt-1 w-full rounded-xl border border-slate-300 p-2.5 text-xs"
+            />
+          </label>
+
+          <div className="flex justify-end gap-2 pt-2">
+            <button
+              type="button"
+              onClick={() => setCancelModalOpen(false)}
+              className="min-h-[44px] rounded-xl border border-slate-300 px-4 text-xs font-semibold text-slate-700"
+            >
+              Volver
+            </button>
+            <button
+              type="submit"
+              className="min-h-[44px] rounded-xl bg-rose-600 px-4 text-xs font-semibold text-white hover:bg-rose-700"
+            >
+              Confirmar y liberar carro
             </button>
           </div>
         </form>
